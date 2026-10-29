@@ -107,6 +107,7 @@ Deep verification returns everything from the quick check plus `entity_type`, `f
 |---|---|---|
 | `active` | `true` | Pass — real and current |
 | `active` | `false` | Review — exists but has a compliance gap (e.g. delinquent filing) |
+| `active` | `null` | Review — the registry doesn't record standing (for example active companies in France, or a blank standing field) |
 | `dissolved` / `revoked` / `withdrawn` | `false` | Fail — no longer a live counterparty |
 | `inactive` | `null` | Not a live entity (e.g. a name-only record) — treat as no match |
 

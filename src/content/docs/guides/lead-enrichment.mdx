@@ -56,7 +56,7 @@ Even the quick check upgrades a lead: a messy input becomes the canonical regist
 
 ## Resolve fuzzy names with search
 
-When the input is partial or ambiguous, search returns ranked candidates with a `confidence` score between 0 and 1. Each candidate has `entity_name`, `jurisdiction`, `entity_type`, `status`, `jurisdiction_id` and `confidence`. Pick the best match, then verify it by its registered name.
+When the input is partial or ambiguous, search returns ranked candidates with a `confidence` score between 0 and 1. Each candidate has `entity_name`, `jurisdiction`, `entity_type`, `status`, `jurisdiction_id` and `confidence`. Pick the best match, then verify it by its registered name. A name that matches up to its legal form scores `0.95`; a namesake with a different legal form ("Summit Corp" against "SUMMIT LLC") scores at most `0.8`, and verify does not accept it as a match.
 
 <Tabs>
   <TabItem label="Node.js">

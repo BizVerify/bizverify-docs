@@ -33,7 +33,7 @@ Don't hard-code the jurisdiction list in your integration. Two public endpoints 
 | `capabilities.availableFields` | ✓ | ✓ | Entity fields the jurisdiction can return, in camelCase: `entityName`, `entityType`, `status`, `goodStanding`, `formationDate`, `jurisdictionId`, `registeredAgent`, `officers`, `principalAddress`, `filingHistory`, `placeOfFormation` |
 | `capabilities.alwaysAsync` | ✓ | ✓ | When `true`, a verification whose result is not already on record is always answered with `202` and a `job_id` |
 
-`availableFields` uses camelCase names, while the verification response itself uses snake_case (`availableFields` lists `registeredAgent`; the response carries `registered_agent`).
+`availableFields` uses camelCase names, while the verification response itself uses snake_case (`availableFields` lists `registeredAgent`; the response carries `registered_agent`). In the SDKs, the always-async flag is `alwaysAsync` (Node.js), `always_async` (Python) and `AlwaysAsync` (Go).
 
 ```bash
 curl https://api.bizverify.co/v1/jurisdictions
@@ -94,7 +94,7 @@ Verified against Colorado's current official business record, updated daily.
 - **`jurisdiction_id`:** the Colorado entity ID.
 - **Deep fields:** entity name, type, status, good standing, formation date, registered agent with address, and principal address.
 - **Officers:** not available. Colorado does not publish officers.
-- **Status:** entities whose status is Delinquent or Noncompliant report `status: "suspended"` with `good_standing: false`.
+- **Status:** entities whose status is Delinquent or Noncompliant report `status: "suspended"` with `good_standing: false`, on quick and deep checks. Records whose status is Exists, or a status without a mapping, report `good_standing: null`.
 
 ### Connecticut (`us-ct`)
 
@@ -102,19 +102,19 @@ Verified against Connecticut's current official business record, updated daily.
 
 - **`jurisdiction_id`:** the Connecticut business ID.
 - **Deep fields:** entity name, type, status, good standing, registration date (`formation_date`), registered agent with address, principals (`officers`) with business addresses, principal office address, and recent filing history.
-- **Status:** an entity that is Active but has an overdue report, or a pending administrative dissolution, reports `status: "active"` with `good_standing: false` on deep verification.
+- **Status:** an entity that is Active but has an overdue report, or a pending administrative dissolution, reports `status: "active"` with `good_standing: false`, on quick and deep checks.
 
 ### Minnesota (`us-mn`)
 
-- **`jurisdiction_id`:** the Minnesota file number, for example `11-AA` or `1017422200027`. Verify results always use the file number. In search results, lower-confidence matches may carry the registry's record ID instead of the file number. Verify the match to get its file number.
+- **`jurisdiction_id`:** the Minnesota file number, for example `11-AA` or `1017422200027`. Verify results always use the file number. In search results only the top match carries the file number; the other rows carry the registry's record ID instead. Verify a row by name to get its file number.
 - **Deep fields:** registered agent and registered office address, officers and managers, principal executive office address, filing date, good standing, and filing history.
-- **Status:** inactive records report their status (`withdrawn`, `dissolved`, `merged`, `revoked` or `inactive`) instead of returning not found.
+- **Status:** inactive records report their status (`withdrawn`, `dissolved`, `merged`, `revoked` or `inactive`) instead of returning not found. A record whose latest filing revokes a dissolution reports `inactive`. "Active / Not In Good Standing" records report `status: "active"` with `good_standing: false`.
 
 ### France (`fr`)
 
 - **`jurisdiction_id`:** the SIREN (9 digits).
 - **Deep fields:** officers (company directors, including corporate officers), head-office address (`principal_address`), creation date (`formation_date`), legal form (`entity_type`), and status.
-- **Status:** ceased companies report `status: "dissolved"` together with their closure date.
+- **Status:** ceased companies report `status: "dissolved"` with `good_standing: false` and their closure date. Active companies report `good_standing: null`, on quick and deep checks, because the register does not record standing for active companies.
 - **Names:** accented names match their unaccented register entries, so "Société Générale" finds "SOCIETE GENERALE".
 - **Aliases:** "France" and "French Republic" resolve to `fr`.
 
@@ -125,7 +125,7 @@ Verified against the current official record of the Companies Registration Offic
 - **`jurisdiction_id`:** the CRO company number.
 - **Deep fields:** registered address (`principal_address`), registration date (`formation_date`), company type, status, and the latest annual return.
 - **Officers:** not available.
-- **Status:** companies listed for strike-off are still on the register and report `status: "active"` with `good_standing: false`. Companies in liquidation, examinership, administration or receivership report `inactive`. Dissolved and struck-off companies report `dissolved`, and companies dissolved by merger report `merged`.
+- **Status:** companies listed for strike-off are still on the register and report `status: "active"` with `good_standing: false`, on quick and deep checks. Companies in liquidation, examinership, administration or receivership report `inactive`. Dissolved and struck-off companies report `dissolved`, and companies dissolved by merger report `merged`.
 - **Aliases:** "Ireland", "Republic of Ireland" and "Éire" resolve to `ie`. "Northern Ireland" resolves to `gb`.
 
 ### California, Florida, Massachusetts and New York
