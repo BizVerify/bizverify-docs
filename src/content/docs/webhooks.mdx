@@ -157,12 +157,16 @@ The secret is created the first time you read it (or the first time you send a `
 <Tabs syncKey="lang">
   <TabItem label="Node.js">
   ```ts
-  const { secret } = await biz.account.getWebhookSecret();
+  const ws = await biz.account.getWebhookSecret();
+  ws.secret;                     // 'whsec_...'
+  ws.created_at;                 // ISO timestamp
+  ws.previous_secret_expires_at; // ISO timestamp, or null
   ```
   </TabItem>
   <TabItem label="Python">
   ```python
-  secret = client.account.get_webhook_secret().secret
+  ws = client.account.get_webhook_secret()  # also available on the async client
+  print(ws.secret, ws.created_at, ws.previous_secret_expires_at)
   ```
   </TabItem>
   <TabItem label="Go">
@@ -171,7 +175,7 @@ The secret is created the first time you read it (or the first time you send a `
   if err != nil {
       log.Fatal(err)
   }
-  secret := ws.Secret
+  fmt.Println(ws.Secret, ws.CreatedAt) // ws.PreviousSecretExpiresAt is a *string, nil when none
   ```
   </TabItem>
 </Tabs>
@@ -201,7 +205,7 @@ curl -X POST https://api.bizverify.co/v1/account/webhook-secret/rotate \
 - Rotation is limited to a few per hour. Going over returns `429 RATE_LIMIT_EXCEEDED` with a `Retry-After` header.
 - With OAuth, rotation needs the `account:write` scope.
 
-The SDKs expose this as `biz.account.rotateWebhookSecret()` (Node.js), `client.account.rotate_webhook_secret()` (Python) and `client.Account.RotateWebhookSecret(ctx)` (Go).
+The SDKs expose this as `biz.account.rotateWebhookSecret()` (Node.js), `client.account.rotate_webhook_secret()` (Python) and `client.Account.RotateWebhookSecret(ctx)` (Go). Each returns the same secret object as above. Over the rotation limit, each SDK raises its `RateLimitError`, with the wait in seconds in `retryAfter` (Node.js), `retry_after` (Python) or `RetryAfter` (Go).
 
 ## Verifying signatures
 
@@ -226,62 +230,75 @@ Respond with a non-`2xx` status (for example `401`) when verification fails.
 
 ### With the SDKs
 
-The SDKs include a helper that performs all four steps. Pass it the raw body, both header values and your secret.
+The SDKs (0.3.0 and later) include a helper that performs all four steps. Pass it the **raw request body**, exactly as received, both header values and your secret. Parsing the JSON and serializing it again changes the bytes, and the signature will not match. Each helper accepts a delivery when any `v1` value matches, ignores unknown schemes, and compares in constant time.
 
 <Tabs syncKey="lang">
   <TabItem label="Node.js">
   ```ts
   import express from 'express';
-  import { verifyWebhookSignature } from '@bizverify/sdk';
+  import {
+    verifyWebhookSignature,
+    WEBHOOK_SIGNATURE_HEADER, // 'X-BizVerify-Signature'
+    WEBHOOK_TIMESTAMP_HEADER, // 'X-BizVerify-Timestamp'
+  } from '@bizverify/sdk';
 
   const app = express();
 
+  // express.raw keeps the body as a Buffer: verify against the raw bytes, not parsed JSON.
   app.post('/webhooks/bizverify', express.raw({ type: 'application/json' }), (req, res) => {
     const valid = verifyWebhookSignature({
-      payload: req.body, // the raw body
-      signature: req.header('X-BizVerify-Signature'),
-      timestamp: req.header('X-BizVerify-Timestamp'),
-      secret: process.env.BIZVERIFY_WEBHOOK_SECRET,
-      // toleranceSeconds: 300 (default)
+      payload: req.body, // raw body: string, Buffer or Uint8Array
+      signature: req.header(WEBHOOK_SIGNATURE_HEADER) ?? '',
+      timestamp: req.header(WEBHOOK_TIMESTAMP_HEADER) ?? '',
+      secret: process.env.BIZVERIFY_WEBHOOK_SECRET!,
+      // toleranceSeconds: 300, // default (DEFAULT_WEBHOOK_TOLERANCE_SECONDS)
     });
     if (!valid) return res.status(401).send('Invalid signature');
 
     const event = JSON.parse(req.body.toString('utf8'));
+    // Deliveries are at-least-once: dedupe on (event.job_id, event.event).
     console.log(`Received ${event.event} for job ${event.job_id}`);
     res.status(200).send('OK');
   });
   ```
+
+  `verifyWebhookSignature({ payload, signature, timestamp, secret, toleranceSeconds?, now? })` returns a `boolean`. `now` (milliseconds) overrides the clock, for tests.
   </TabItem>
   <TabItem label="Python">
   ```python
   import json
   import os
 
-  import bizverify
   from flask import Flask, request
+
+  from bizverify import verify_webhook_signature
 
   app = Flask(__name__)
 
   @app.post("/webhooks/bizverify")
   def bizverify_webhook():
-      valid = bizverify.verify_webhook_signature(
-          request.get_data(),  # the raw body
-          request.headers.get("X-BizVerify-Signature"),
-          request.headers.get("X-BizVerify-Timestamp"),
-          os.environ["BIZVERIFY_WEBHOOK_SECRET"],
-          tolerance_seconds=300,
-      )
-      if not valid:
+      raw_body = request.get_data()  # raw body bytes: verify these, not parsed JSON
+      if not verify_webhook_signature(
+          payload=raw_body,
+          signature=request.headers.get("X-BizVerify-Signature", ""),
+          timestamp=request.headers.get("X-BizVerify-Timestamp", ""),
+          secret=os.environ["BIZVERIFY_WEBHOOK_SECRET"],
+          # tolerance_seconds=300,  # default
+      ):
           return "Invalid signature", 401
 
-      event = json.loads(request.get_data())
+      event = json.loads(raw_body)
+      # Deliveries are at-least-once: dedupe on (event["job_id"], event["event"]).
       print(f"Received {event['event']} for job {event['job_id']}")
       return "OK", 200
   ```
+
+  `verify_webhook_signature(payload, signature, timestamp, secret, tolerance_seconds=300, now=None)` returns a `bool`. `payload` is `bytes` or `str`; `now` (unix seconds) overrides the clock, for tests.
   </TabItem>
   <TabItem label="Go">
   ```go
   import (
+      "encoding/json"
       "io"
       "net/http"
       "os"
@@ -290,37 +307,48 @@ The SDKs include a helper that performs all four steps. Pass it the raw body, bo
   )
 
   func bizverifyWebhook(w http.ResponseWriter, r *http.Request) {
-      body, err := io.ReadAll(r.Body) // the raw body
+      body, err := io.ReadAll(r.Body) // raw body bytes: verify these, not re-encoded JSON
       if err != nil {
           http.Error(w, "bad request", http.StatusBadRequest)
           return
       }
-      if err := bv.VerifyWebhookSignature(
+      err = bv.VerifyWebhookSignature(
           body,
-          r.Header.Get("X-BizVerify-Signature"),
-          r.Header.Get("X-BizVerify-Timestamp"),
+          r.Header.Get(bv.WebhookSignatureHeader),
+          r.Header.Get(bv.WebhookTimestampHeader),
           os.Getenv("BIZVERIFY_WEBHOOK_SECRET"),
-      ); err != nil {
+          // bv.WithTolerance(5*time.Minute), // default: bv.DefaultWebhookTolerance
+      )
+      if err != nil { // bv.ErrWebhookMalformedHeader, bv.ErrWebhookTimestampExpired or bv.ErrWebhookNoMatchingSignature
           http.Error(w, "invalid signature", http.StatusUnauthorized)
           return
       }
-      // Decode body and process the event.
+
+      var event struct {
+          Event    string `json:"event"`
+          JobID    string `json:"job_id"`
+          EntityID string `json:"entity_id"`
+      }
+      _ = json.Unmarshal(body, &event)
+      // Deliveries are at-least-once: dedupe on (event.JobID, event.Event).
       w.WriteHeader(http.StatusOK)
   }
   ```
+
+  `VerifyWebhookSignature(payload []byte, signature, timestamp, secret string, opts ...WebhookVerifyOption) error` returns `nil` for a valid delivery. Options: `WithTolerance(time.Duration)` and `WithClock(func() time.Time)`. Use `errors.Is` with the sentinel errors to tell the failures apart.
   </TabItem>
 </Tabs>
 
 ### Without an SDK
 
-The check is a few lines with the standard library.
+The check is a few lines with the standard library. As with the SDK helpers, pass the raw request body.
 
 <Tabs syncKey="lang">
   <TabItem label="Node.js">
   ```js
   import { createHmac, timingSafeEqual } from 'node:crypto';
 
-  // rawBody: Buffer or string, exactly as received.
+  // rawBody: the request body (Buffer or string) exactly as received, before any JSON parsing.
   export function verifyBizVerifySignature(rawBody, signatureHeader, timestampHeader, secret, toleranceSeconds = 300) {
     if (!signatureHeader || !/^\d+$/.test(timestampHeader ?? '')) return false;
     const now = Math.floor(Date.now() / 1000);
@@ -346,6 +374,7 @@ The check is a few lines with the standard library.
   import hmac
   import time
 
+  # raw_body: the request body bytes exactly as received, before any JSON parsing.
   def verify_bizverify_signature(raw_body: bytes, signature_header: str | None,
                                  timestamp_header: str | None, secret: str,
                                  tolerance_seconds: int = 300) -> bool:
@@ -377,6 +406,7 @@ The check is a few lines with the standard library.
       "time"
   )
 
+  // rawBody: the request body bytes exactly as received, before any JSON decoding.
   func verifyBizVerifySignature(rawBody []byte, signatureHeader, timestampHeader, secret string) bool {
       ts, err := strconv.ParseInt(timestampHeader, 10, 64)
       if err != nil || signatureHeader == "" {

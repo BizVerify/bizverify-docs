@@ -92,24 +92,39 @@ print(entity.last_verified_at)
 
 ## Webhooks
 
-Read or rotate your account's webhook signing secret, and verify each delivery with `verify_webhook_signature`. Pass the raw request body, not parsed JSON. See [Webhooks](/webhooks/#verifying-signatures).
+Read or rotate your account's webhook signing secret, and verify each delivery with `verify_webhook_signature()`. It needs the **raw request body**: parsing the JSON and serializing it again changes the bytes, and the signature will not match. See [Webhooks](/webhooks/#verifying-signatures).
 
 ```python
-import bizverify
+import os
 
-secret = client.account.get_webhook_secret().secret
-# Rotate (the previous secret keeps signing for 24 hours):
-# rotated = client.account.rotate_webhook_secret()
+from flask import request
 
-# In your webhook handler:
-valid = bizverify.verify_webhook_signature(
-    raw_body,
-    headers["X-BizVerify-Signature"],
-    headers["X-BizVerify-Timestamp"],
-    secret,
-    tolerance_seconds=300,  # default
-)
+from bizverify import verify_webhook_signature
+
+# Signing secret: created on first use. Also available on the async client.
+ws = client.account.get_webhook_secret()
+print(ws.secret, ws.created_at, ws.previous_secret_expires_at)
+
+# Replace it; the previous secret keeps signing until previous_secret_expires_at (24 hours).
+# Over the rotation limit this raises RateLimitError (e.retry_after, in seconds).
+rotated = client.account.rotate_webhook_secret()
+
+# Receiver (Flask):
+@app.post("/webhooks/bizverify")
+def bizverify_webhook():
+    raw_body = request.get_data()  # raw body bytes
+    if not verify_webhook_signature(
+        payload=raw_body,
+        signature=request.headers.get("X-BizVerify-Signature", ""),
+        timestamp=request.headers.get("X-BizVerify-Timestamp", ""),
+        secret=os.environ["BIZVERIFY_WEBHOOK_SECRET"],
+        # tolerance_seconds=300,  # default
+    ):
+        return "Invalid signature", 401
+    return "", 200
 ```
+
+`verify_webhook_signature` returns a `bool`. `payload` is `bytes` or `str`; an optional `now` (unix seconds) overrides the clock in tests.
 
 ## Configuration
 
