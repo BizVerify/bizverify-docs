@@ -54,7 +54,7 @@ All API errors return a consistent JSON structure:
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `VALIDATION_ERROR` | 400 | Request body, query, or path params failed validation. Includes a malformed (non-UUID) job, entity or key ID, and an `entity_name` / `query` with no letter or digit (`… must contain at least one letter or digit`). Validation runs before authentication and before any charge |
+| `VALIDATION_ERROR` | 400 | Request body, query, or path params failed validation. Includes a malformed (non-UUID) job, entity or key ID, and an `entity_name` / `query` with no letter or digit (`… must contain at least one letter or digit`) on `POST /v1/verify`, `POST /v1/search`, the free checker `POST /v1/checker` and the MCP tools. Validation runs before authentication and before any charge |
 | `JURISDICTION_NOT_SUPPORTED` | 400 | Jurisdiction code is not recognized, not active, or [temporarily unavailable](/coverage/#availability). No credits are charged |
 | `INVALID_VERIFICATION_CODE` | 400 | OTP code is incorrect, already used, no longer redeemable after too many wrong guesses, sent to an address the account no longer has, or refused during a temporary cooldown after repeated wrong codes. Request a new code. |
 | `VERIFICATION_CODE_EXPIRED` | 400 | OTP code has expired (15-minute window). Request a new one. |
