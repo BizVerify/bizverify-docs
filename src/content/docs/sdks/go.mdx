@@ -110,6 +110,30 @@ if entity.LastVerifiedAt != nil {
 }
 ```
 
+## Webhooks
+
+Read or rotate your account's webhook signing secret, and verify each delivery with `VerifyWebhookSignature`, which returns a non-nil error when the delivery is not valid. Pass the raw request body, not decoded JSON. See [Webhooks](/webhooks/#verifying-signatures).
+
+```go
+ws, err := client.Account.GetWebhookSecret(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+// Rotate (the previous secret keeps signing for 24 hours):
+// rotated, err := client.Account.RotateWebhookSecret(ctx)
+
+// In your webhook handler:
+if err := bv.VerifyWebhookSignature(
+    rawBody,
+    r.Header.Get("X-BizVerify-Signature"),
+    r.Header.Get("X-BizVerify-Timestamp"),
+    ws.Secret,
+); err != nil {
+    http.Error(w, "invalid signature", http.StatusUnauthorized)
+    return
+}
+```
+
 ## Configuration
 
 ```go

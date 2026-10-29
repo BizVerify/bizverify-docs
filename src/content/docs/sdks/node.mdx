@@ -91,6 +91,27 @@ console.log(entity.officers);
 console.log(entity.last_verified_at);
 ```
 
+## Webhooks
+
+Read or rotate your account's webhook signing secret, and verify each delivery with `verifyWebhookSignature`. Pass the raw request body, not parsed JSON. See [Webhooks](/webhooks/#verifying-signatures).
+
+```ts
+import { verifyWebhookSignature } from '@bizverify/sdk';
+
+const { secret } = await biz.account.getWebhookSecret();
+// Rotate (the previous secret keeps signing for 24 hours):
+// const rotated = await biz.account.rotateWebhookSecret();
+
+// In your webhook handler:
+const valid = verifyWebhookSignature({
+  payload: rawBody,
+  signature: req.header('X-BizVerify-Signature'),
+  timestamp: req.header('X-BizVerify-Timestamp'),
+  secret,
+  toleranceSeconds: 300, // default
+});
+```
+
 ## Configuration
 
 ```ts

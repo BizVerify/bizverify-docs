@@ -111,6 +111,27 @@ Changing the account email is a two-step process, so an account can never be poi
 
 Requesting another change replaces the pending address. Errors you may see: `400 VALIDATION_ERROR` if the new address equals the current one or no change is pending, `400 INVALID_VERIFICATION_CODE` / `VERIFICATION_CODE_EXPIRED` for a bad or expired code, `409 EMAIL_ALREADY_EXISTS` if another account already uses the address, and `429 RATE_LIMIT_EXCEEDED` if too many codes were requested. See [Error Codes](/errors/).
 
+### Webhook signing secret
+
+Your account has one webhook signing secret (`whsec_...`) that signs every [webhook](/webhooks/) delivery.
+
+| Endpoint | OAuth scope | Description |
+|----------|-------------|-------------|
+| `GET /v1/account/webhook-secret` | `account:read` | Returns the secret, creating it on first use. You can read it again at any time |
+| `POST /v1/account/webhook-secret/rotate` | `account:write` | Replaces the secret. The previous one keeps signing for 24 hours. Limited to a few rotations per hour (`429` with `Retry-After` beyond that) |
+
+Both return the same shape:
+
+```json
+{
+  "secret": "whsec_abc123...",
+  "created_at": "2026-10-29T12:00:00.000Z",
+  "previous_secret_expires_at": null
+}
+```
+
+`previous_secret_expires_at` is the time the previous secret stops signing after a rotation, or `null` when no previous secret is still valid. API keys can call both endpoints. See [Your signing secret](/webhooks/#your-signing-secret) for how to verify deliveries and rotate safely.
+
 ## Credits
 
 See [Credits & Billing](/guides/billing/) for credit costs, balance tracking, and purchasing.

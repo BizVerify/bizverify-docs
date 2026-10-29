@@ -90,6 +90,27 @@ print(entity.officers)
 print(entity.last_verified_at)
 ```
 
+## Webhooks
+
+Read or rotate your account's webhook signing secret, and verify each delivery with `verify_webhook_signature`. Pass the raw request body, not parsed JSON. See [Webhooks](/webhooks/#verifying-signatures).
+
+```python
+import bizverify
+
+secret = client.account.get_webhook_secret().secret
+# Rotate (the previous secret keeps signing for 24 hours):
+# rotated = client.account.rotate_webhook_secret()
+
+# In your webhook handler:
+valid = bizverify.verify_webhook_signature(
+    raw_body,
+    headers["X-BizVerify-Signature"],
+    headers["X-BizVerify-Timestamp"],
+    secret,
+    tolerance_seconds=300,  # default
+)
+```
+
 ## Configuration
 
 ```python
