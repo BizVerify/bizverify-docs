@@ -75,7 +75,7 @@ When it becomes available again, all of these return to normal without any chang
 
 ### Temporarily unavailable
 
-Coverage for these jurisdictions is being restored. Requests return `400 JURISDICTION_NOT_SUPPORTED` before anything is charged.
+Coverage for these jurisdictions is being restored. They are not offered at the moment: requests return `400 JURISDICTION_NOT_SUPPORTED` (`Jurisdiction '<code>' is not supported`) before anything is charged, and `GET /v1/jurisdictions` lists them with `active: false`.
 
 | Jurisdiction | Code |
 |--------------|------|

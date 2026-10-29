@@ -7,7 +7,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## How credits work
 
-BizVerify uses a prepaid credit system. Credits are deducted when you make verification or search requests. If a job fails after all retry attempts, credits are automatically refunded.
+BizVerify uses a prepaid credit system. Credits are deducted when you make verification or search requests. If a job fails because the data source was unavailable or timed out, credits are automatically refunded.
 
 New accounts start with **50 free credits**.
 
@@ -18,7 +18,7 @@ New accounts start with **50 free credits**.
 | Quick check | 1 | Existence, status, and good-standing. Fast, always-available answer. |
 | Deep verification | 15 | Adds entity type, formation date, registered agent, officers, principal address, and filing history. Availability varies by jurisdiction. |
 | Deep verification (force refresh) | 25 | Same as deep, but returns a fresh result instead of a stored one. |
-| Search (per jurisdiction) | 2 | Charged per jurisdiction searched |
+| Search (per jurisdiction) | 2 | Charged per jurisdiction searched. Auto-search (no `jurisdiction`) covers every active jurisdiction: up to 42 credits today, charged only for jurisdictions that answered |
 | Entity history | 5 | Historical verification snapshots |
 | Entity lookup | Free | Retrieve cached entity by ID |
 | Job status check | Free | Poll async job status |
@@ -113,7 +113,7 @@ This returns a Stripe checkout URL. Complete the payment there and credits are a
 
 ## Refunds
 
-Credits are automatically refunded when a verification or search job fails after all retry attempts. You don't need to take any action — the refund happens immediately and your balance is updated.
+Credits are automatically refunded when an asynchronous verification fails without a result (after its retry attempts, or straight away when a retry can't help), and search jurisdictions that don't answer are never charged. You don't need to take any action — the refund happens immediately and your balance is updated.
 
 The `X-Credits-Remaining` header on subsequent requests will reflect the refunded amount.
 

@@ -55,7 +55,7 @@ All API errors return a consistent JSON structure:
 | Code | HTTP | Description |
 |------|------|-------------|
 | `VALIDATION_ERROR` | 400 | Request body, query, or path params failed validation |
-| `JURISDICTION_NOT_SUPPORTED` | 400 | Jurisdiction code is not recognized or not active |
+| `JURISDICTION_NOT_SUPPORTED` | 400 | Jurisdiction code is not recognized, not active, or [temporarily unavailable](/coverage/#availability). No credits are charged |
 | `INVALID_VERIFICATION_CODE` | 400 | OTP code is incorrect, already used, or no longer redeemable after too many wrong guesses. Request a new code. |
 | `VERIFICATION_CODE_EXPIRED` | 400 | OTP code has expired (15-minute window). Request a new one. |
 | `TERMS_NOT_ACCEPTED` | 422 | Must accept terms of service |
@@ -72,7 +72,7 @@ All API errors return a consistent JSON structure:
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests. Wait `details.retry_after_seconds` before retrying. Also returned when too many verification codes are requested for one email address, or after repeated wrong codes (temporary cooldown). See [Rate Limits](/guides/rate-limits/). |
+| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests. Wait `details.retry_after_seconds` (also sent as the `Retry-After` header) before retrying. Also returned when too many verification codes are requested for one email address, or after repeated wrong codes (temporary cooldown). See [Rate Limits](/guides/rate-limits/). |
 | `FREE_TIER_CAPACITY` | 429 | The free [`/v1/checker`](https://api.bizverify.co/reference) endpoint is momentarily at capacity. Retry after `details.retry_after_seconds` (about 5 seconds), or use an API key to avoid the free-tier ceiling. This is not a limit on your account. |
 
 ### Conflict errors
@@ -111,21 +111,38 @@ All API errors return a consistent JSON structure:
 
 ### Invalid jurisdiction
 
-Returned for codes that are unknown or not currently active (for example a jurisdiction that is temporarily unavailable). `details.suggestions` lists up to three close, valid codes when there are any. Check [Coverage](/coverage/) for what is live. No credits are charged.
+Returned for codes that are unknown or not currently active. `details.suggestions` lists up to three close, valid codes when there are any. Check [Coverage](/coverage/) for what is available. No credits are charged.
 
 ```json
 {
   "error": {
     "code": "JURISDICTION_NOT_SUPPORTED",
-    "message": "Jurisdiction 'us-co' is not supported",
+    "message": "Jurisdiction 'us-me' is not supported",
     "details": {
-      "provided": "us-co",
-      "suggestions": ["us-ca", "us-mo", "us-al"]
+      "provided": "us-me",
+      "suggestions": ["us-de", "us-ma", "us-mn"]
     },
     "suggestion": "Use GET /v1/jurisdictions for valid codes or GET /v1/config for the full list."
   }
 }
 ```
+
+An active jurisdiction can also be [temporarily unavailable](/coverage/#availability) for a while. It returns the same code with a different message, for example:
+
+```json
+{
+  "error": {
+    "code": "JURISDICTION_NOT_SUPPORTED",
+    "message": "Jurisdiction 'us-or' is temporarily unavailable",
+    "details": {
+      "provided": "us-or"
+    },
+    "suggestion": "Try again later. GET /v1/config lists the jurisdictions available right now."
+  }
+}
+```
+
+Handle both the same way: don't retry immediately, and read `GET /v1/jurisdictions` (`active`) to see what is available.
 
 ### Rate limit exceeded
 

@@ -92,7 +92,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
    }
    ```
 
-   **`202`, the result is on its way.** Some jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`) answer in the background when the result isn't already on record, and any lookup that can't finish in time continues as a job. You get a `job_id` to poll or receive by webhook:
+   **`202`, the result is on its way.** Some jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`, flagged `capabilities.alwaysAsync` in `GET /v1/jurisdictions`) answer in the background when the result isn't already on record, and any lookup that can't finish in time continues as a job. You get a `job_id` to poll or receive by webhook:
 
    ```json
    {
