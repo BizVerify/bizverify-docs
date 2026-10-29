@@ -17,7 +17,7 @@ New accounts start with **50 free credits**.
 |-----------|---------|-------|
 | Quick check | 1 | Existence, status, and good-standing. Fast, always-available answer. |
 | Deep verification | 15 | Adds entity type, formation date, registered agent, officers, principal address, and filing history. Availability varies by jurisdiction. |
-| Deep verification (force refresh) | 25 | Same as deep, but bypasses cache to return the most current result. |
+| Deep verification (force refresh) | 25 | Same as deep, but returns a fresh result instead of a stored one. |
 | Search (per jurisdiction) | 2 | Charged per jurisdiction searched |
 | Entity history | 5 | Historical verification snapshots |
 | Entity lookup | Free | Retrieve cached entity by ID |
@@ -57,6 +57,18 @@ curl https://api.bizverify.co/v1/billing \
 ```
 
 Returns your balance, available packages, and paginated transaction history. Use `?limit=10&offset=0` query parameters to paginate transactions.
+
+Each transaction has a `type`:
+
+| `type` | Meaning |
+|--------|---------|
+| `purchase` | Credits bought through checkout |
+| `deduction` | Credits spent on a verification, search or history request |
+| `refund` | Credits returned automatically after a failed job or search |
+| `free_replenishment` | Top-up of the free credit allowance |
+| `adjustment` | A manual balance correction made by BizVerify support. The amount can be positive or negative, and the `description` says why |
+
+`adjustment` entries are corrections, not purchases or usage, so they don't appear as either in your usage statistics.
 
 ### Via SDK
 
@@ -117,7 +129,11 @@ Refunds are for calls that couldn't produce an answer at all:
 | Confirmed no-match | `404 ENTITY_NOT_FOUND` | Yes |
 | Source temporarily unavailable | `503 DATA_SOURCE_UNAVAILABLE` | No — refunded |
 | Source timed out | `504 DATA_SOURCE_TIMEOUT` | No — refunded |
-| Async job failed after all retries | webhook `verification.failed` | No — refunded |
+| Async job ended with no match | job `failed` with `error: "No matching entity found"`, `credits_refunded: false` | Yes |
+| Async job failed after all retries | job `failed` / webhook `verification.failed`, `credits_refunded: true` | No — refunded |
+| Search jurisdiction didn't answer | listed in `jurisdictions_failed` | No — not charged |
+
+A confirmed no-match may be answered from a short-lived memory instead of looking again. If you repeat the same not-found verification within about an hour, you can get the same `404 ENTITY_NOT_FOUND` straight back, and it is **still billed**: you are paying for the answer, wherever it comes from. Spelling variants of a name (punctuation, `&` versus `and`, `LLC` versus `L.L.C.`, `Corporation` versus `Corp`, extra spaces) share the same remembered result. A deep verification with `force_refresh: true` always looks again. Use an `Idempotency-Key` header on `POST /v1/verify` so a network retry of the same request replays the original answer instead of charging twice.
 
 In rare cases, refunds can also be issued manually by BizVerify support. Contact [support@bizverify.co](mailto:support@bizverify.co) if you believe a charge was incorrect.
 
