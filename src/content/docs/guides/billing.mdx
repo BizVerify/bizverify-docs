@@ -115,7 +115,7 @@ This returns a Stripe checkout URL. Complete the payment there and credits are a
 
 Credits are automatically refunded when an asynchronous verification fails without a result (after its retry attempts, or straight away when a retry can't help), and search jurisdictions that don't answer are never charged. You don't need to take any action — the refund happens immediately and your balance is updated.
 
-The `X-Credits-Remaining` header on subsequent requests will reflect the refunded amount.
+The `X-Credits-Remaining` header on subsequent requests will reflect the refunded amount. If an asynchronous job's refund is completed after its failure was reported, a [`verification.refunded`](/webhooks/#verificationrefunded) webhook announces it.
 
 ### A confirmed no-match is billed
 

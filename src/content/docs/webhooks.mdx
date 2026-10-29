@@ -46,7 +46,7 @@ Every event is a JSON object with these fields:
 | `credits_refunded` | Whether those credits were refunded |
 | `completed_at` | ISO 8601 timestamp of the event |
 
-`status` maps to the job status as follows: `completed` and `failed` match the job's final status. `refunded` means the job's credits were refunded after the fact; the job itself stays `completed` or `failed`. Jobs that are still `pending` or `running` send no webhook.
+`status` maps to the job status as follows: `completed` and `failed` match the job's final status. `refunded` means the job's credits were refunded after the fact (see [`verification.refunded`](#verificationrefunded)); the job itself stays `completed` or `failed`. Jobs that are still `pending` or `running` send no webhook.
 
 ## Events
 
@@ -96,12 +96,17 @@ Sent when a verification job ends without a result: after all retry attempts, or
 ```
 
 :::note
-Credits are automatically refunded when a job fails because the data source was unavailable or timed out (`credits_refunded: true`). The exception is a confirmed no-match: if the lookup completed and the business isn't on record, `error` is `"No matching entity found"`, `credits_refunded` is `false`, and the charge stands, as with a [synchronous no-match](/guides/billing/#a-confirmed-no-match-is-billed). Always read `credits_refunded` rather than assuming.
+Credits are automatically refunded when a job fails because the data source was unavailable or timed out (`credits_refunded: true`). The exception is a confirmed no-match: if the lookup completed and the business isn't on record, `error` is `"No matching entity found"`, `credits_refunded` is `false`, and the charge stands, as with a [synchronous no-match](/guides/billing/#a-confirmed-no-match-is-billed). Always read `credits_refunded` rather than assuming. If a refund is completed after this event, a `verification.refunded` event follows.
 :::
 
 ### `verification.refunded`
 
-Sent when BizVerify support manually refunds credits for a job. It carries `entity_id` when the job had matched an entity.
+Sent when a job's credits are refunded after the fact, in either of two cases:
+
+- **A support refund.** BizVerify support refunds the credits for a job manually.
+- **A refund completed after a failure was reported unrefunded.** The job's `verification.failed` event said `credits_refunded: false`, and the refund was completed afterwards.
+
+The payload is the same in both cases, and the event is sent at most once per job. It carries `entity_id` when the job had matched an entity. Treat `verification.refunded` as the final word on whether a job's credits came back: if you receive it, they did, whatever an earlier event for the same job said.
 
 ```json
 {
