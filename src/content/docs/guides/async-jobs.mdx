@@ -14,7 +14,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 Most lookups answer immediately. You will get a `202` in two situations:
 
-- **Some jurisdictions always answer in the background.** In these jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`), a verification whose result isn't already on record returns `202` with a `job_id`. Repeat lookups of an entity that is already on record are immediate. `GET /v1/config` and the [Coverage](/coverage/) page are the source of truth for per-jurisdiction capabilities.
+- **Some jurisdictions always answer in the background.** In these jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`), a verification whose result isn't already on record returns `202` with a `job_id`. Repeat lookups of an entity that is already on record are immediate. They are the jurisdictions with `capabilities.alwaysAsync: true` in `GET /v1/jurisdictions` and `GET /v1/config`; read that flag rather than hard-coding the list. See [Coverage](/coverage/#reading-capabilities-from-the-api).
 - **A lookup didn't finish in time.** If a lookup doesn't complete within the request window, it continues as a job instead of failing.
 
 Always branch on the HTTP status or on `status`, never assume a response is synchronous. Credits are charged when the request is accepted and refunded automatically if the job fails (see [Credits & Billing](/guides/billing/#refunds)).
@@ -31,7 +31,7 @@ pending → running → completed
 1. **`pending`** — the job is queued and waiting to start.
 2. **`running`** — the latest record is being retrieved.
 3. **`completed`** — a matching entity was found. `data` holds the result and `entity_id` the cached entity ID.
-4. **`failed`** — the job ended without a result. `error` explains why. If the failure was on our side (for example the data source was temporarily unavailable), all retry attempts were used (3 attempts total) and the credits were refunded (`credits_refunded: true`). If the lookup completed and the business simply wasn't found, `error` is `"No matching entity found"`, the charge stands, and `credits_refunded` is `false` — the same rule as a [synchronous no-match](/guides/billing/#a-confirmed-no-match-is-billed).
+4. **`failed`** — the job ended without a result. `error` explains why. If the failure was on our side (for example the data source was temporarily unavailable), the job was retried (up to 3 attempts total, or none when a retry can't help) and the credits were refunded (`credits_refunded: true`). If the lookup completed and the business simply wasn't found, `error` is `"No matching entity found"`, the charge stands, and `credits_refunded` is `false` — the same rule as a [synchronous no-match](/guides/billing/#a-confirmed-no-match-is-billed).
 
 These four are the only values of `status`. Jobs are private to the account that created them; an unknown job ID, or one belonging to another account, returns `404 JOB_NOT_FOUND`.
 
@@ -158,7 +158,7 @@ The SDKs provide convenience methods that handle polling automatically:
 
 `POST /v1/search` does not create jobs. It always answers directly with `200` and the matches found, sorted by `confidence`.
 
-- **With `jurisdiction`**, one jurisdiction is searched. The jurisdiction must be active and support search; otherwise you get `400 JURISDICTION_NOT_SUPPORTED` before anything is charged. Some jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`) can't be searched by name. Use `POST /v1/verify` there.
-- **Without `jurisdiction`**, every active jurisdiction that supports search is searched in parallel under a single overall deadline of about 20 seconds.
+- **With `jurisdiction`**, one jurisdiction is searched. The jurisdiction must be active and support search (`capabilities.canSearch` on `GET /v1/jurisdictions`); otherwise you get `400 JURISDICTION_NOT_SUPPORTED` before anything is charged. Every active jurisdiction supports search today, including the always-async ones.
+- **Without `jurisdiction`** (auto-search), every active jurisdiction that supports search is searched in parallel under a single overall deadline of about 20 seconds. It costs 2 credits per jurisdiction searched: up to 42 credits across today's 21 jurisdictions. Jurisdictions that are [temporarily unavailable](/coverage/#availability) are skipped.
 
 Any jurisdiction that doesn't answer in time (or at all) is listed in `jurisdictions_failed` alongside the results that did arrive, and you are **not charged** for it. Only jurisdictions that answered count toward `credits_charged` (2 credits each). Treat results from a response with a non-empty `jurisdictions_failed` as partial and retry for the missing jurisdictions if you need them.

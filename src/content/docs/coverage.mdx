@@ -1,15 +1,133 @@
 ---
 title: Coverage
-description: Every supported jurisdiction and which verification tiers are available. Searchable and filterable. Sourced from /v1/config.
+description: Every supported jurisdiction, which verification tiers and fields are available, and how to tell whether a jurisdiction is available right now. Sourced from /v1/config.
 ---
 
 import CoverageTable from '../../components/CoverageTable.astro';
 
-This is the live list of every active BizVerify jurisdiction and the tier(s) available for each. Data is fetched directly from [`/v1/config`](https://api.bizverify.co/v1/config) at page load — it reflects the current state of the platform.
+This is the current list of every active BizVerify jurisdiction and the tier(s) available for each. The table is loaded from [`/v1/config`](https://api.bizverify.co/v1/config) when the page opens, so it reflects the platform as it is right now. There are **21 active jurisdictions** today: 18 US states and the United Kingdom, France and Ireland.
 
 - **Quick check** is available in every active jurisdiction.
 - **Deep verification** availability varies. Where deep isn't listed, [requesting deep returns a quick result with a reason](/concepts/tiers/#what-happens-if-i-ask-for-deep-in-a-quick-only-jurisdiction).
+- **Always async** jurisdictions answer a verification whose result isn't already on record with `202` and a `job_id`. See [Async Jobs](/guides/async-jobs/#when-jobs-are-async).
+- **Search** is available in every active jurisdiction. A search without `jurisdiction` (auto-search) covers all of them and costs 2 credits per jurisdiction searched, up to 42 credits today. Only jurisdictions that answered are charged.
 
 <CoverageTable />
 
-Looking for a jurisdiction that isn't listed? Email [support@bizverify.co](mailto:support@bizverify.co) — we ship new jurisdictions regularly.
+Looking for a jurisdiction that isn't listed? Email [support@bizverify.co](mailto:support@bizverify.co). We ship new jurisdictions regularly.
+
+## Reading capabilities from the API
+
+Don't hard-code the jurisdiction list in your integration. Two public endpoints describe it, and neither needs authentication:
+
+- **`GET /v1/jurisdictions`** lists every registered jurisdiction, active or not. Each item has `code`, `name`, `active` and `capabilities`.
+- **`GET /v1/config`** lists only the jurisdictions you can use right now, under `jurisdictions.supported.us` and `jurisdictions.supported.international`, each with `name`, `code` and `capabilities`.
+
+| Field | `/v1/jurisdictions` | `/v1/config` | Meaning |
+|-------|---------------------|--------------|---------|
+| `active` | item field | (only usable jurisdictions are listed) | `true` when verification and search are offered right now. `false` for jurisdictions that are not offered, including ones that are [temporarily unavailable](#availability) |
+| Search | `capabilities.canSearch` | `capabilities.search` | Whether `POST /v1/search` accepts the jurisdiction |
+| Entity lookup | `capabilities.canGetEntity` | `capabilities.entityLookup` | Whether entity lookup is supported |
+| `capabilities.supportsQuick` | ✓ | ✓ | Quick verification is supported |
+| `capabilities.supportsDeep` | ✓ | ✓ | Deep verification is supported |
+| `capabilities.availableFields` | ✓ | ✓ | Entity fields the jurisdiction can return, in camelCase: `entityName`, `entityType`, `status`, `goodStanding`, `formationDate`, `jurisdictionId`, `registeredAgent`, `officers`, `principalAddress`, `filingHistory`, `placeOfFormation` |
+| `capabilities.alwaysAsync` | ✓ | ✓ | When `true`, a verification whose result is not already on record is always answered with `202` and a `job_id` |
+
+`availableFields` uses camelCase names, while the verification response itself uses snake_case (`availableFields` lists `registeredAgent`; the response carries `registered_agent`). In the SDKs, the always-async flag is `alwaysAsync` (Node.js), `always_async` (Python) and `AlwaysAsync` (Go).
+
+```bash
+curl https://api.bizverify.co/v1/jurisdictions
+```
+
+```json
+{
+  "jurisdictions": [
+    {
+      "code": "us-ca",
+      "name": "California",
+      "active": true,
+      "capabilities": {
+        "canSearch": true,
+        "canGetEntity": true,
+        "supportsQuick": true,
+        "supportsDeep": true,
+        "availableFields": ["entityName", "entityType", "status", "goodStanding", "formationDate", "jurisdictionId", "registeredAgent", "principalAddress"],
+        "alwaysAsync": true
+      }
+    }
+  ]
+}
+```
+
+The example is abbreviated: the response lists every jurisdiction, and the field list comes from the live response.
+
+## Availability
+
+A jurisdiction can be **temporarily unavailable** at runtime, for example while coverage is being restored. While it is:
+
+- `POST /v1/verify`, `POST /v1/search` with that jurisdiction, and the free checker return `400 JURISDICTION_NOT_SUPPORTED` with the message `Jurisdiction '<code>' is temporarily unavailable`. **No credits are charged.**
+- Auto-search (`POST /v1/search` without `jurisdiction`) skips it, and it is not charged.
+- `GET /v1/config` leaves it out of `supported`, so the table above doesn't show it.
+- `GET /v1/jurisdictions` still lists it, with `active: false`.
+- The MCP `list_jurisdictions` tool marks it as temporarily unavailable.
+
+When it becomes available again, all of these return to normal without any change on your side. To stay correct across these changes, read `GET /v1/jurisdictions` (or `GET /v1/config`) at startup or on a schedule, rather than hard-coding a list, and treat `400 JURISDICTION_NOT_SUPPORTED` as "not available right now, try later" rather than as a permanent error. See [Error Codes](/errors/#invalid-jurisdiction).
+
+### Temporarily unavailable
+
+Coverage for these jurisdictions is being restored. They are not offered at the moment: requests return `400 JURISDICTION_NOT_SUPPORTED` (`Jurisdiction '<code>' is not supported`) before anything is charged, and `GET /v1/jurisdictions` lists them with `active: false`.
+
+| Jurisdiction | Code |
+|--------------|------|
+| Maine | `us-me` |
+| Nevada | `us-nv` |
+| South Carolina | `us-sc` |
+
+## Jurisdiction notes
+
+Details for recently added jurisdictions. All of them support search, quick and deep verification.
+
+### Colorado (`us-co`)
+
+Verified against Colorado's current official business record, updated daily.
+
+- **`jurisdiction_id`:** the Colorado entity ID.
+- **Deep fields:** entity name, type, status, good standing, formation date, registered agent with address, and principal address.
+- **Officers:** not available. Colorado does not publish officers.
+- **Status:** entities whose status is Delinquent or Noncompliant report `status: "suspended"` with `good_standing: false`, on quick and deep checks. Records whose status is Exists, or a status without a mapping, report `good_standing: null`.
+
+### Connecticut (`us-ct`)
+
+Verified against Connecticut's current official business record, updated daily.
+
+- **`jurisdiction_id`:** the Connecticut business ID.
+- **Deep fields:** entity name, type, status, good standing, registration date (`formation_date`), registered agent with address, principals (`officers`) with business addresses, principal office address, and recent filing history.
+- **Status:** an entity that is Active but has an overdue report, or a pending administrative dissolution, reports `status: "active"` with `good_standing: false`, on quick and deep checks.
+
+### Minnesota (`us-mn`)
+
+- **`jurisdiction_id`:** the Minnesota file number, for example `11-AA` or `1017422200027`. Verify results always use the file number. In search results only the top match carries the file number; the other rows carry the registry's record ID instead. Verify a row by name to get its file number.
+- **Deep fields:** registered agent and registered office address, officers and managers, principal executive office address, filing date, good standing, and filing history.
+- **Status:** inactive records report their status (`withdrawn`, `dissolved`, `merged`, `revoked` or `inactive`) instead of returning not found. A record whose latest filing revokes a dissolution reports `inactive`. "Active / Not In Good Standing" records report `status: "active"` with `good_standing: false`.
+
+### France (`fr`)
+
+- **`jurisdiction_id`:** the SIREN (9 digits).
+- **Deep fields:** officers (company directors, including corporate officers), head-office address (`principal_address`), creation date (`formation_date`), legal form (`entity_type`), and status.
+- **Status:** ceased companies report `status: "dissolved"` with `good_standing: false` and their closure date. Active companies report `good_standing: null`, on quick and deep checks, because the register does not record standing for active companies.
+- **Names:** accented names match their unaccented register entries, so "Société Générale" finds "SOCIETE GENERALE".
+- **Aliases:** "France" and "French Republic" resolve to `fr`.
+
+### Ireland (`ie`)
+
+Verified against the current official record of the Companies Registration Office (CRO), updated daily.
+
+- **`jurisdiction_id`:** the CRO company number.
+- **Deep fields:** registered address (`principal_address`), registration date (`formation_date`), company type, status, and the latest annual return.
+- **Officers:** not available.
+- **Status:** companies listed for strike-off are still on the register and report `status: "active"` with `good_standing: false`, on quick and deep checks. Companies in liquidation, examinership, administration or receivership report `inactive`. Dissolved and struck-off companies report `dissolved`, and companies dissolved by merger report `merged`.
+- **Aliases:** "Ireland", "Republic of Ireland" and "Éire" resolve to `ie`. "Northern Ireland" resolves to `gb`.
+
+### California, Florida, Massachusetts and New York
+
+`us-ca`, `us-fl`, `us-ma` and `us-ny` have `capabilities.alwaysAsync: true`. A verification whose result isn't already on record returns `202` with a `job_id`; poll [`GET /v1/verify/status/:jobId`](/guides/async-jobs/#option-1-polling) or pass a [`webhook_url`](/webhooks/). Results already on record are returned immediately with `200`. Search in these jurisdictions is synchronous, like everywhere else.

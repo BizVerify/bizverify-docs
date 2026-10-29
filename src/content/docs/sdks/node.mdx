@@ -91,6 +91,43 @@ console.log(entity.officers);
 console.log(entity.last_verified_at);
 ```
 
+## Webhooks
+
+Read or rotate your account's webhook signing secret, and verify each delivery with `verifyWebhookSignature()`. It needs the **raw request body**: parsing the JSON and serializing it again changes the bytes, and the signature will not match. See [Webhooks](/webhooks/#verifying-signatures).
+
+```ts
+import express from 'express';
+import {
+  verifyWebhookSignature,
+  WEBHOOK_SIGNATURE_HEADER,
+  WEBHOOK_TIMESTAMP_HEADER,
+} from '@bizverify/sdk';
+
+// Signing secret: created on first use. Fields are snake_case, like every SDK model.
+const ws = await biz.account.getWebhookSecret();
+console.log(ws.secret, ws.created_at, ws.previous_secret_expires_at);
+
+// Replace it; the previous secret keeps signing until previous_secret_expires_at (24 hours).
+// Over the rotation limit this throws RateLimitError (err.retryAfter, in seconds).
+const rotated = await biz.account.rotateWebhookSecret();
+
+// Receiver: express.raw keeps the raw body as a Buffer.
+app.post('/webhooks/bizverify', express.raw({ type: 'application/json' }), (req, res) => {
+  const valid = verifyWebhookSignature({
+    payload: req.body, // raw body: string, Buffer or Uint8Array
+    signature: req.header(WEBHOOK_SIGNATURE_HEADER) ?? '',
+    timestamp: req.header(WEBHOOK_TIMESTAMP_HEADER) ?? '',
+    secret: process.env.BIZVERIFY_WEBHOOK_SECRET!,
+    // toleranceSeconds: 300, // default (DEFAULT_WEBHOOK_TOLERANCE_SECONDS)
+  });
+  if (!valid) return res.status(401).end();
+  const event = JSON.parse(req.body.toString('utf8'));
+  res.status(200).end();
+});
+```
+
+`verifyWebhookSignature` returns a `boolean`. An optional `now` (milliseconds) overrides the clock in tests.
+
 ## Configuration
 
 ```ts

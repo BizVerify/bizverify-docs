@@ -50,6 +50,8 @@ curl https://api.bizverify.co/v1/account \
 
 ### Create additional keys
 
+Creating a key requires an API key. An OAuth access token gets `403 FORBIDDEN`, whatever its scopes, so a token granted to an MCP client can never mint long-lived credentials.
+
 ```bash
 curl -X POST https://api.bizverify.co/v1/account/keys \
   -H "Content-Type: application/json" \
@@ -85,7 +87,7 @@ You cannot revoke the API key you're currently using to authenticate. Use a diff
 
 ### Change your email
 
-Changing the account email is a two-step process, so an account can never be pointed at a mailbox its owner can't read.
+Changing the account email is a two-step process, so an account can never be pointed at a mailbox its owner can't read. Both steps require an API key; an OAuth access token gets `403 FORBIDDEN`.
 
 1. **Request the change.** Your current email stays active while the change is pending.
 
@@ -96,7 +98,7 @@ Changing the account email is a two-step process, so an account can never be poi
      -d '{"email": "new-address@company.com"}'
    ```
 
-   A 6-digit code is sent to the **new** address. The response is the updated account, with the requested address in `pending_email`.
+   A 6-digit code is sent to the **new** address. The response is the updated account, with the requested address in `pending_email`. The **current** address receives a notice that a change was requested; the notice doesn't contain the new address.
 
 2. **Confirm with the code.**
 
@@ -107,9 +109,43 @@ Changing the account email is a two-step process, so an account can never be poi
      -d '{"code": "123456"}'
    ```
 
-   On success the new address becomes `email`, is marked verified, and `pending_email` returns to `null`.
+   On success the new address becomes `email`, is marked verified, and `pending_email` returns to `null`. The previous address receives a notice that the change completed, and every other outstanding verification code for the account stops working.
 
-Requesting another change replaces the pending address. Errors you may see: `400 VALIDATION_ERROR` if the new address equals the current one or no change is pending, `400 INVALID_VERIFICATION_CODE` / `VERIFICATION_CODE_EXPIRED` for a bad or expired code, `409 EMAIL_ALREADY_EXISTS` if another account already uses the address, and `429 RATE_LIMIT_EXCEEDED` if too many codes were requested. See [Error Codes](/errors/).
+Requesting another change replaces the pending address. A code sent to an address the account no longer has is refused with `INVALID_VERIFICATION_CODE`. Email changes are limited per account and per network (`429 RATE_LIMIT_EXCEEDED` with `Retry-After`). Errors you may see: `400 VALIDATION_ERROR` if the new address equals the current one or no change is pending, `400 INVALID_VERIFICATION_CODE` / `VERIFICATION_CODE_EXPIRED` for a bad or expired code, `409 EMAIL_ALREADY_EXISTS` if another account already uses the address, and `429 RATE_LIMIT_EXCEEDED` if too many codes were requested. See [Error Codes](/errors/).
+
+### Webhook signing secret
+
+Your account has one webhook signing secret (`whsec_...`) that signs every [webhook](/webhooks/) delivery.
+
+| Endpoint | OAuth scope | Description |
+|----------|-------------|-------------|
+| `GET /v1/account/webhook-secret` | `account:read` | Returns the secret, creating it on first use. You can read it again at any time |
+| `POST /v1/account/webhook-secret/rotate` | `account:write` | Replaces the secret. The previous one keeps signing for 24 hours. Limited to a few rotations per hour (`429` with `Retry-After` beyond that) |
+
+Both return the same shape:
+
+```json
+{
+  "secret": "whsec_abc123...",
+  "created_at": "2026-10-29T12:00:00.000Z",
+  "previous_secret_expires_at": null
+}
+```
+
+`previous_secret_expires_at` is the time the previous secret stops signing after a rotation, or `null` when no previous secret is still valid. API keys can call both endpoints. See [Your signing secret](/webhooks/#your-signing-secret) for how to verify deliveries and rotate safely.
+
+## OAuth access
+
+MCP clients and other OAuth clients authenticate with an OAuth 2.1 access token (`Authorization: Bearer`). Each token carries scopes:
+
+| Scope | Allows |
+|-------|--------|
+| `verify` | Verification, search and job status (MCP `verify_business`, `search_entities`, `check_job_status`) |
+| `account:read` | `GET /v1/account`, `GET /v1/account/usage`, `GET /v1/account/data-export`, `GET /v1/account/webhook-secret` |
+| `account:write` | Password change, account deletion, key revocation, webhook secret rotation |
+| `billing` | `GET /v1/billing`, `POST /v1/billing/purchase` |
+
+A client that registers (`POST /oauth/register`) or authorizes without a `scope` gets `verify account:read billing`. `account:write` is never granted by default and must be requested explicitly; the consent screen lists what is granted. Even with `account:write`, creating API keys and changing the account email need an API key: OAuth tokens get `403 FORBIDDEN` there. API keys grant every scope.
 
 ## Credits
 

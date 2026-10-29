@@ -110,6 +110,46 @@ if entity.LastVerifiedAt != nil {
 }
 ```
 
+## Webhooks
+
+Read or rotate your account's webhook signing secret, and verify each delivery with `bv.VerifyWebhookSignature`. It needs the **raw request body**: decoding the JSON and encoding it again changes the bytes, and the signature will not match. See [Webhooks](/webhooks/#verifying-signatures).
+
+```go
+// Signing secret: created on first use.
+ws, err := client.Account.GetWebhookSecret(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(ws.Secret, ws.CreatedAt) // ws.PreviousSecretExpiresAt is a *string, nil when none
+
+// Replace it; the previous secret keeps signing for 24 hours.
+// Over the rotation limit this returns a *bv.RateLimitError (RetryAfter, in seconds).
+rotated, err := client.Account.RotateWebhookSecret(ctx)
+
+// Receiver:
+http.HandleFunc("/webhooks/bizverify", func(w http.ResponseWriter, r *http.Request) {
+    body, err := io.ReadAll(r.Body) // raw body bytes
+    if err != nil {
+        http.Error(w, "bad request", http.StatusBadRequest)
+        return
+    }
+    err = bv.VerifyWebhookSignature(
+        body,
+        r.Header.Get(bv.WebhookSignatureHeader),
+        r.Header.Get(bv.WebhookTimestampHeader),
+        os.Getenv("BIZVERIFY_WEBHOOK_SECRET"),
+        // bv.WithTolerance(5*time.Minute), // default: bv.DefaultWebhookTolerance
+    )
+    if err != nil { // bv.ErrWebhookMalformedHeader, bv.ErrWebhookTimestampExpired or bv.ErrWebhookNoMatchingSignature
+        http.Error(w, "invalid signature", http.StatusUnauthorized)
+        return
+    }
+    w.WriteHeader(http.StatusOK)
+})
+```
+
+`VerifyWebhookSignature(payload []byte, signature, timestamp, secret string, opts ...WebhookVerifyOption) error` returns `nil` for a valid delivery. `bv.WithClock(func() time.Time)` overrides the clock in tests.
+
 ## Configuration
 
 ```go

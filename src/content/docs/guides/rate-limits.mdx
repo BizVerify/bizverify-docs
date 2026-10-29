@@ -39,12 +39,12 @@ You'll receive a `429 Too Many Requests` response:
     "details": {
       "retry_after_seconds": 45
     },
-    "suggestion": "Retry after 45 seconds. Check X-RateLimit-Reset header for exact reset time."
+    "suggestion": "Retry after 45 seconds (the Retry-After response header carries the same value)."
   }
 }
 ```
 
-`details.retry_after_seconds` is always present. Rate limits that are scoped to an IP address (sign-in codes, OAuth, the free checker) also send a standard `Retry-After` response header with the same value. For per-API-key limits, use `details.retry_after_seconds` or compute the wait from `X-RateLimit-Reset`.
+Every `429` carries both `details.retry_after_seconds` and a standard `Retry-After` response header with the same value, in seconds: the per-API-key limit, the per-IP limits (sign-in codes, OAuth, the free checker), the per-email code limits, MCP rate limits, and webhook secret rotation. Wait that long before retrying. `X-RateLimit-Reset` remains available on the per-key endpoints for proactive pacing.
 
 See the full error format in the [Error Codes](/errors/) reference.
 
@@ -54,16 +54,18 @@ One-time sign-in codes (`POST /v1/auth/request-access`, the OAuth login flow and
 
 | Limit | Value |
 |-------|-------|
-| Codes requested per email address | 3 per 15 minutes and 10 per day |
-| Wrong codes entered | Repeated wrong codes cause a temporary cooldown for that address; further attempts are refused until it expires, even with the correct code |
+| Codes requested for one email address from one network | 3 per 15 minutes and 10 per day |
+| Codes requested for one email address overall | A higher ceiling per hour and per day, applied to networks that haven't recently signed in to that address, so other people can't use up your allowance |
+| Email changes (`PATCH /v1/account`) | Also capped per account per day and per network per hour |
+| Wrong codes entered | Repeated wrong codes from one network cause a temporary cooldown for that address on that network; further attempts from it are refused with `INVALID_VERIFICATION_CODE` until it expires, even with the correct code. Many wrong codes for one address also block other networks, but not the network that requested the current code or one that has recently signed in to the address |
 
-Going over the request cap returns `429 RATE_LIMIT_EXCEEDED` with `details.retry_after_seconds`. The caps apply to the address whether or not an account exists for it, so the response never reveals whether an email is registered. A code that has been guessed wrong too many times is permanently invalid. Request a new one.
+Going over a request cap returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After` and `details.retry_after_seconds`. A network is an IPv4 address or an IPv6 /64; per-IP limits treat every address in the same IPv6 /64 as one client. The caps apply to the address whether or not an account exists for it, so the response never reveals whether an email is registered. A code that has been guessed wrong too many times is permanently invalid. Request a new one.
 
 ## Best practices
 
 - **Check headers proactively.** Monitor `X-RateLimit-Remaining` and slow down before hitting the limit rather than reacting to 429 errors.
-- **Use exponential backoff.** When you receive a 429, wait for `retry_after_seconds` before retrying. If you get repeated 429s, increase the wait time exponentially.
-- **Batch where possible.** A single search across multiple jurisdictions is one request, not one per jurisdiction.
+- **Use exponential backoff.** When you receive a 429, wait for `Retry-After` (equal to `details.retry_after_seconds`) before retrying. If you get repeated 429s, increase the wait time exponentially.
+- **Batch where possible.** A single search across multiple jurisdictions is one request against your rate limit, not one per jurisdiction. Credits are still charged per jurisdiction: an auto-search (no `jurisdiction`) costs up to 42 credits today, so pass `jurisdiction` when you know it.
 - **Cache results.** Entity lookups (`GET /v1/entity/:id`) are free, so use them to retrieve previously verified entities instead of re-verifying. They are free in credits only: they still count toward your per-minute rate limit.
 - **Prefer webhooks to tight polling.** Each poll of `GET /v1/verify/status/:jobId` is a request against your limit. Polling every 2-3 seconds, or using a [webhook](/webhooks/), keeps well inside it.
 
