@@ -23,7 +23,9 @@ All API errors return a consistent JSON structure:
 | `code` | string | Machine-readable error code (use this for programmatic handling) |
 | `message` | string | Human-readable description |
 | `details` | object? | Additional context (varies by error) |
-| `suggestion` | string? | Actionable hint for resolving the error |
+| `suggestion` | string? | Actionable hint for resolving the error. Present on most errors, omitted when there is nothing useful to add. Log it and, for agents and UIs, surface it to the user. |
+
+`code` is stable and safe to branch on. `message` and `suggestion` are written for humans and may be reworded over time, so don't match on their text. The shape is the same on every endpoint, including [MCP tool errors](/mcp/setup/) and the SDK error types.
 
 ## Error codes
 
@@ -34,7 +36,7 @@ All API errors return a consistent JSON structure:
 | `UNAUTHORIZED` | 401 | Missing or invalid authentication |
 | `INVALID_API_KEY` | 401 | API key not found or malformed |
 | `API_KEY_REVOKED` | 401 | API key has been revoked |
-| `INVALID_CREDENTIALS` | 401 | Wrong password (legacy auth) |
+| `INVALID_CREDENTIALS` | 401 | The current password you supplied is incorrect (password change, account deletion) |
 | `EMAIL_NOT_VERIFIED` | 403 | Email must be verified before using paid endpoints |
 | `INSUFFICIENT_SCOPE` | 403 | OAuth token lacks required scope |
 | `FORBIDDEN` | 403 | Action not permitted |
@@ -54,9 +56,8 @@ All API errors return a consistent JSON structure:
 |------|------|-------------|
 | `VALIDATION_ERROR` | 400 | Request body, query, or path params failed validation |
 | `JURISDICTION_NOT_SUPPORTED` | 400 | Jurisdiction code is not recognized or not active |
-| `TOO_MANY_JURISDICTIONS` | 400 | Search requested too many jurisdictions |
-| `INVALID_VERIFICATION_CODE` | 400 | OTP code is incorrect |
-| `VERIFICATION_CODE_EXPIRED` | 400 | OTP code has expired (15-minute window) |
+| `INVALID_VERIFICATION_CODE` | 400 | OTP code is incorrect, already used, or no longer redeemable after too many wrong guesses. Request a new code. |
+| `VERIFICATION_CODE_EXPIRED` | 400 | OTP code has expired (15-minute window). Request a new one. |
 | `TERMS_NOT_ACCEPTED` | 422 | Must accept terms of service |
 
 ### Not found errors
@@ -71,21 +72,23 @@ All API errors return a consistent JSON structure:
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests — check `details.retry_after_seconds` |
+| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests. Wait `details.retry_after_seconds` before retrying. Also returned when too many verification codes are requested for one email address, or after repeated wrong codes (temporary cooldown). See [Rate Limits](/guides/rate-limits/). |
+| `FREE_TIER_CAPACITY` | 429 | The free [`/v1/checker`](https://api.bizverify.co/reference) endpoint is momentarily at capacity. Retry after `details.retry_after_seconds` (about 5 seconds), or use an API key to avoid the free-tier ceiling. This is not a limit on your account. |
 
 ### Conflict errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `EMAIL_ALREADY_EXISTS` | 409 | Email is already registered |
+| `EMAIL_ALREADY_EXISTS` | 409 | The address is already used by another account (returned when confirming an [email change](/authentication/#change-your-email)) |
 | `ALREADY_REFUNDED` | 409 | Job has already been refunded |
+| `IDEMPOTENCY_CONFLICT` | 409 | A request with the same `Idempotency-Key` is still being processed. Wait and retry with the same key to receive the original response. |
 
 ### Server errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `DATA_SOURCE_UNAVAILABLE` | 503 | The official data source is temporarily unavailable |
-| `DATA_SOURCE_TIMEOUT` | 504 | The official data source did not respond in time |
+| `DATA_SOURCE_UNAVAILABLE` | 503 | The official data source is temporarily unavailable. Credits are refunded; retry later. |
+| `DATA_SOURCE_TIMEOUT` | 504 | The official data source did not respond in time. Credits are refunded; retry later. |
 | `INTERNAL_ERROR` | 500 | Unexpected server error |
 
 ## Example error responses
@@ -108,14 +111,16 @@ All API errors return a consistent JSON structure:
 
 ### Invalid jurisdiction
 
+Returned for codes that are unknown or not currently active (for example a jurisdiction that is temporarily unavailable). `details.suggestions` lists up to three close, valid codes when there are any. Check [Coverage](/coverage/) for what is live. No credits are charged.
+
 ```json
 {
   "error": {
     "code": "JURISDICTION_NOT_SUPPORTED",
-    "message": "Jurisdiction 'us-ca' is not supported.",
+    "message": "Jurisdiction 'us-co' is not supported",
     "details": {
-      "provided": "us-ca",
-      "suggestions": ["us-co", "us-ct"]
+      "provided": "us-co",
+      "suggestions": ["us-ca", "us-mo", "us-al"]
     },
     "suggestion": "Use GET /v1/jurisdictions for valid codes or GET /v1/config for the full list."
   }
@@ -139,11 +144,22 @@ All API errors return a consistent JSON structure:
 
 ### Validation error
 
+`details` is an array describing each invalid field. Its exact contents come from the schema validator and may vary, so use `code` for logic and `details` for display.
+
 ```json
 {
   "error": {
     "code": "VALIDATION_ERROR",
-    "message": "body/entity_name: Required",
+    "message": "Request validation failed",
+    "details": [
+      {
+        "keyword": "invalid_type",
+        "instancePath": "/entity_name",
+        "schemaPath": "#/entity_name/invalid_type",
+        "message": "Invalid input: expected string, received undefined",
+        "params": { "expected": "string" }
+      }
+    ],
     "suggestion": "Check the request body, query parameters, or path parameters against the API schema at GET /reference."
   }
 }

@@ -7,6 +7,8 @@ description: Receive real-time notifications when verification jobs complete, fa
 
 Instead of polling `GET /v1/verify/status/:jobId`, you can provide a `webhook_url` when creating a verification request. BizVerify will `POST` to that URL when the job completes, fails, or is refunded.
 
+Webhooks are sent for **async jobs**, that is, when `POST /v1/verify` answers `202` with a `job_id` (see [Async Jobs](/guides/async-jobs/#when-jobs-are-async)). A request answered immediately with `200` already contains the result and triggers no webhook. If you rely on webhooks, still branch on the HTTP status of the original response.
+
 ## Setting up webhooks
 
 Include `webhook_url` in your verification request:
@@ -22,6 +24,25 @@ curl -X POST https://api.bizverify.co/v1/verify \
   }'
 ```
 
+`webhook_url` must be a public `http://` or `https://` URL. Addresses on private, loopback, link-local or internal networks (and `localhost`) are rejected with a `400` before any credits are charged: `webhook_url is not allowed`.
+
+## Payload
+
+Every event is a JSON object with these fields:
+
+| Field | Description |
+|-------|-------------|
+| `event` | `verification.completed`, `verification.failed` or `verification.refunded` |
+| `job_id` | The job ID from the `202` response. Use it to correlate the event with your request |
+| `jurisdiction` | Jurisdiction code, e.g. `us-fl` |
+| `entity_name` | The name you submitted |
+| `status` | `completed`, `failed` or `refunded` |
+| `data` | `completed` only. The same quick or deep result object that a synchronous verify returns in `data` |
+| `error` | `failed` only. Human-readable reason |
+| `credits_charged` | Credits charged for the job |
+| `credits_refunded` | Whether those credits were refunded |
+| `completed_at` | ISO 8601 timestamp of the event |
+
 ## Events
 
 ### `verification.completed`
@@ -36,22 +57,23 @@ Sent when a verification job finishes successfully.
   "entity_name": "Acme Corporation",
   "status": "completed",
   "data": {
-    "entity_name": "ACME CORPORATION",
-    "entity_type": "corporation",
+    "exists": true,
     "status": "active",
-    "jurisdiction": "us-fl",
-    "formation_date": "2015-03-12",
-    "confidence": 95
+    "good_standing": true,
+    "entity_name": "ACME CORPORATION",
+    "jurisdiction": "us-fl"
   },
   "credits_charged": 1,
   "credits_refunded": false,
-  "completed_at": "2026-04-02T12:00:00.000Z"
+  "completed_at": "2026-10-29T12:00:00.000Z"
 }
 ```
 
+This is a quick result. A deep job's `data` also includes `entity_type`, `formation_date`, `jurisdiction_id`, `registered_agent`, `officers`, `principal_address` and `filing_history_summary`. See [Verification tiers](/concepts/tiers/).
+
 ### `verification.failed`
 
-Sent when a verification job fails after all retry attempts.
+Sent when a verification job ends without a result, after all retry attempts.
 
 ```json
 {
@@ -60,20 +82,20 @@ Sent when a verification job fails after all retry attempts.
   "jurisdiction": "us-fl",
   "entity_name": "Acme Corporation",
   "status": "failed",
-  "error": "Data source timeout: the official source did not respond in time",
+  "error": "Verification could not be completed: the data source did not respond in time.",
   "credits_charged": 1,
   "credits_refunded": true,
-  "completed_at": "2026-04-02T12:05:00.000Z"
+  "completed_at": "2026-10-29T12:05:00.000Z"
 }
 ```
 
 :::note
-Credits are automatically refunded when a job fails.
+Credits are automatically refunded when a job fails because the data source was unavailable or timed out (`credits_refunded: true`). The exception is a confirmed no-match: if the lookup completed and the business isn't on record, `error` is `"No matching entity found"`, `credits_refunded` is `false`, and the charge stands, as with a [synchronous no-match](/guides/billing/#a-confirmed-no-match-is-billed). Always read `credits_refunded` rather than assuming.
 :::
 
 ### `verification.refunded`
 
-Sent when an admin manually refunds credits for a job.
+Sent when BizVerify support manually refunds credits for a job.
 
 ```json
 {
@@ -84,7 +106,7 @@ Sent when an admin manually refunds credits for a job.
   "status": "refunded",
   "credits_charged": 1,
   "credits_refunded": true,
-  "completed_at": "2026-04-02T12:10:00.000Z"
+  "completed_at": "2026-10-29T12:10:00.000Z"
 }
 ```
 
@@ -100,6 +122,7 @@ Sent when an admin manually refunds credits for a job.
 | Retries | 3 retries (4 total attempts) |
 | Backoff | Exponential (1s, 2s, 4s) |
 | Success | Any `2xx` HTTP response |
+| Redirects | Not followed. A `3xx` response counts as a failed delivery and is not retried |
 
 ## Verifying signatures
 
@@ -137,6 +160,7 @@ Your webhook secret is available in your BizVerify dashboard. Use `timingSafeEqu
 
 ## Best practices
 
+- **Use the final URL.** Webhook deliveries don't follow redirects. If your endpoint redirects (for example `http` to `https`, or a trailing-slash redirect), deliveries will fail. Register the exact URL that answers with `2xx`.
 - **Respond quickly.** Return a `200` status immediately and process the payload asynchronously. If your endpoint takes longer than 10 seconds, the delivery will be marked as failed and retried.
 - **Handle duplicates.** In rare cases (e.g., network issues), you may receive the same event more than once. Use `job_id` as an idempotency key.
 - **Verify the signature.** Always verify the `X-BizVerify-Signature` header to ensure the request came from BizVerify. See [Verifying signatures](#verifying-signatures) above.

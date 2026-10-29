@@ -1,28 +1,44 @@
 ---
 title: API Versioning
-description: BizVerify's API versioning policy and backward compatibility commitment.
+description: "BizVerify's API versioning policy: what changes within v1, how deprecations work, and where changes are announced."
 ---
 
 ## Current version
 
 The BizVerify API is currently on **v1**. All endpoints are prefixed with `/v1/`.
 
-## Backward compatibility
+## Our policy
 
-Within a major version, we commit to **no breaking changes**. This means:
+Within v1 our rule is **additive changes only**. We add; we don't take away.
 
-- Existing fields in responses will not be removed or change type
-- Existing endpoints will not be removed
-- Required request parameters will not be added to existing endpoints
-- Error codes will not change meaning
+Changes we make freely, with a [changelog](/changelog/) entry when you can observe them:
 
-We may add new fields to responses, new optional parameters, new endpoints, and new error codes. These are backward-compatible changes — your existing integrations will continue to work.
+- New endpoints, new optional request parameters, new response fields
+- New error codes and new values in existing enumerations. Write your integration to tolerate values it doesn't recognize
+- Corrections where the API didn't match its documentation or OpenAPI schema
+- Changes to what is returned for a jurisdiction, such as a jurisdiction becoming temporarily unavailable or returning more fields
+
+What we avoid within v1:
+
+- Removing or renaming a response field or endpoint without a replacement in place first
+- Changing the type or meaning of an existing field
+- Adding required request parameters to an existing endpoint
+
+## Deprecations
+
+When a field or endpoint has to be replaced, we ship the replacement **alongside** the old one and announce the deprecation in the changelog, with the replacement named. Deprecated aliases keep working for the lifetime of v1 and are removed only in v2. For example, `GET /v1/verify/status/:jobId` returns `entity_id` and also a deprecated camelCase `entityId` alias with the same value.
+
+If you read deprecated fields, you have until v2 to move, but we recommend switching when you see the changelog entry.
+
+## Exceptions
+
+Rarely, a response is reshaped or a field renamed in place because it was inaccurate or inconsistent with the rest of the API. Such a change is a breaking change, and the changelog marks it as one. The reshaping of `GET /v1/entity/:id` and the rename to `last_verified_at` (2026-06-13) are examples. We keep these to a minimum, make them early, and call them out explicitly rather than describing them as additive. Subscribe to the changelog if you depend on exact response shapes.
 
 ## How we communicate changes
 
-- **New features and additions** are announced in the [Changelog](/changelog/)
-- **Deprecations** are announced at least 90 days before removal, marked in the changelog and API responses
-- **Breaking changes** only happen in a new major version (e.g., v2), with a migration guide and overlap period where both versions are available
+- **Every user-facing API change** is recorded in the [Changelog](/changelog/): additions, deprecations, and the exceptions above
+- **Deprecations** name the replacement and the version (v2) in which the old form goes away
+- **A new major version** (v2) would come with a migration guide and a period where both versions are available
 
 ## OpenAPI spec
 
