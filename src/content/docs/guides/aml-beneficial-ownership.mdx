@@ -27,7 +27,7 @@ const result = await biz.verification.verify({
   jurisdiction: 'gb',
 });
 
-const eligible = result.exists && result.status === 'active' && result.good_standing === true;
+const eligible = result.data.status === 'active' && result.data.good_standing === true;
 ```
   </TabItem>
   <TabItem label="Python">
@@ -38,10 +38,12 @@ biz = BizVerify(api_key="bv_live_...")
 
 result = biz.verification.verify("Acme Trading Ltd", "gb")
 
-eligible = result.exists and result.status == "active" and result.good_standing is True
+eligible = result.data["status"] == "active" and result.data["good_standing"] is True
 ```
   </TabItem>
 </Tabs>
+
+If the business isn't on record at all, `verify` fails with `404 ENTITY_NOT_FOUND` (raised as `NotFoundError` by the SDKs), so treat that as a no-match too. Some jurisdictions answer in the background (`202` with a `job_id`); use `verifyAndWait` / `verify_and_wait` there.
 
 A dissolved, revoked, or withdrawn entity should never enter onboarding as a live counterparty. Gating on `status` and `good_standing` first means your AML review only spends effort on entities that are actually operating.
 

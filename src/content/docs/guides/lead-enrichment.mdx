@@ -28,11 +28,11 @@ const result = await biz.verification.verify({
   jurisdiction: 'us-de',
 });
 
-if (result.exists) {
-  lead.companyName = result.entity_name;   // canonical registered form
-  lead.status = result.status;             // active / dissolved / ...
-  lead.verified = result.good_standing === true;
-}
+// A business that isn't on record throws NotFoundError (404 ENTITY_NOT_FOUND, billed).
+const { entity_name, status, good_standing } = result.data;
+lead.companyName = entity_name;      // canonical registered form
+lead.status = status;                // active / dissolved / ...
+lead.verified = good_standing === true;
 ```
   </TabItem>
   <TabItem label="Python">
@@ -43,10 +43,11 @@ biz = BizVerify(api_key="bv_live_...")
 
 result = biz.verification.verify("acme holdings", "us-de")
 
-if result.exists:
-    lead.company_name = result.entity_name   # canonical registered form
-    lead.status = result.status              # active / dissolved / ...
-    lead.verified = result.good_standing is True
+# A business that isn't on record raises NotFoundError (404 ENTITY_NOT_FOUND, billed).
+data = result.data
+lead.company_name = data["entity_name"]   # canonical registered form
+lead.status = data["status"]              # active / dissolved / ...
+lead.verified = data["good_standing"] is True
 ```
   </TabItem>
 </Tabs>
@@ -55,7 +56,7 @@ Even the quick check upgrades a lead: a messy input becomes the canonical regist
 
 ## Resolve fuzzy names with search
 
-When the input is partial or ambiguous, search returns ranked candidates with a `confidence` score. Pick the best match, then verify it.
+When the input is partial or ambiguous, search returns ranked candidates with a `confidence` score between 0 and 1. Each candidate has `entity_name`, `jurisdiction`, `entity_type`, `status`, `jurisdiction_id` and `confidence`. Pick the best match, then verify it by its registered name.
 
 <Tabs>
   <TabItem label="Node.js">
@@ -64,7 +65,11 @@ const page = await biz.search.find({ entity_name: 'acme', jurisdiction: 'us-de',
 const best = page.results[0];   // highest confidence
 
 if (best && best.confidence > 0.9) {
-  const enriched = await biz.entities.get(best.entity_id);
+  // Verify the chosen candidate by its registered name to get the full result.
+  const enriched = await biz.verification.verify({
+    entity_name: best.entity_name,
+    jurisdiction: best.jurisdiction,
+  });
 }
 ```
   </TabItem>
@@ -74,7 +79,8 @@ response = biz.search.find("acme", jurisdiction="us-de", limit=5)
 best = response.results[0]   # highest confidence
 
 if best and best.confidence > 0.9:
-    enriched = biz.entities.get(best.entity_id)
+    # Verify the chosen candidate by its registered name to get the full result.
+    enriched = biz.verification.verify(best.entity_name, best.jurisdiction)
 ```
   </TabItem>
 </Tabs>

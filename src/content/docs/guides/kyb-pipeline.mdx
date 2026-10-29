@@ -19,39 +19,45 @@ Running the cheap check first keeps cost proportional to how far each counterpar
 <Tabs>
   <TabItem label="Node.js">
 ```ts
-import BizVerify from '@bizverify/sdk';
+import BizVerify, { NotFoundError } from '@bizverify/sdk';
 
 const biz = new BizVerify({ apiKey: 'bv_live_...' });
 
-const result = await biz.verification.verify({
-  entity_name: 'Acme Holdings, Inc.',
-  jurisdiction: 'us-de',
-});
+try {
+  const result = await biz.verification.verify({
+    entity_name: 'Acme Holdings, Inc.',
+    jurisdiction: 'us-de',
+  });
 
-if (!result.exists) {
-  // No matching entity on the register — reject or route to manual review.
+  // result.data is the quick result: exists, status, good_standing, ...
+  const live = result.data.status === 'active' && result.data.good_standing === true;
+} catch (err) {
+  if (err instanceof NotFoundError) {
+    // No matching entity on the register — reject or route to manual review.
+  } else {
+    throw err;
+  }
 }
-
-const live = result.status === 'active' && result.good_standing === true;
 ```
   </TabItem>
   <TabItem label="Python">
 ```python
-from bizverify import BizVerify
+from bizverify import BizVerify, NotFoundError
 
 biz = BizVerify(api_key="bv_live_...")
 
-result = biz.verification.verify("Acme Holdings, Inc.", "us-de")
-
-if not result.exists:
+try:
+    result = biz.verification.verify("Acme Holdings, Inc.", "us-de")
+except NotFoundError:
     ...  # No matching entity on the register — reject or route to manual review.
-
-live = result.status == "active" and result.good_standing is True
+else:
+    # result.data is the quick result: exists, status, good_standing, ...
+    live = result.data["status"] == "active" and result.data["good_standing"] is True
 ```
   </TabItem>
 </Tabs>
 
-A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction`. That is enough to auto-approve a clean counterparty or drop a questionable one into review — the hot-path decision most onboarding flows actually need.
+A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer), which the SDKs raise as `NotFoundError`. Some jurisdictions answer in the background (`202` with a `job_id`); use `verifyAndWait` / `verify_and_wait` for those, as in stage 2. That is enough to auto-approve a clean counterparty or drop a questionable one into review — the hot-path decision most onboarding flows actually need.
 
 ## Stage 2 — Enrich with deep verification
 
