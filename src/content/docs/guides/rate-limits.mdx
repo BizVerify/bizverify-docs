@@ -9,12 +9,17 @@ description: Default rate limits, response headers, and how to handle 429 errors
 |---------|-------|-------|
 | REST API (authenticated) | 60 requests/minute | Per API key |
 | MCP (unauthenticated) | 20 requests/minute | Per IP address |
+| Sign-in and OAuth endpoints | Per-minute limit | Per IP address |
+
+The per-key limit applies to the verification endpoints: `POST /v1/verify`, `GET /v1/verify/status/:jobId`, `POST /v1/search`, `GET /v1/entity/:id` and `GET /v1/entity/:id/history`. That includes the free ones (`GET /v1/entity/:id` and the job status check). The window is one minute. Credits and rate limits are independent: a free endpoint costs no credits but still uses a request.
+
+Unauthenticated endpoints (requesting and redeeming sign-in codes, and the OAuth endpoints used by MCP clients) are rate limited per client IP address. These limits are deliberately modest, since they sit in front of account creation. Don't poll them.
 
 Your per-key rate limit is visible in the `GET /v1/account` response under `api_keys[].rate_limit`.
 
 ## Rate limit headers
 
-Every API key-authenticated response includes rate limit headers:
+Responses from the rate-limited endpoints listed above include these headers:
 
 | Header | Description |
 |--------|-------------|
@@ -39,14 +44,28 @@ You'll receive a `429 Too Many Requests` response:
 }
 ```
 
+`details.retry_after_seconds` is always present. Rate limits that are scoped to an IP address (sign-in codes, OAuth, the free checker) also send a standard `Retry-After` response header with the same value. For per-API-key limits, use `details.retry_after_seconds` or compute the wait from `X-RateLimit-Reset`.
+
 See the full error format in the [Error Codes](/errors/) reference.
+
+## Sign-in code limits
+
+One-time sign-in codes (`POST /v1/auth/request-access`, the OAuth login flow and [email change](/authentication/#change-your-email)) have extra protection per email address, on top of the per-IP limits:
+
+| Limit | Value |
+|-------|-------|
+| Codes requested per email address | 3 per 15 minutes and 10 per day |
+| Wrong codes entered | Repeated wrong codes cause a temporary cooldown for that address; further attempts are refused until it expires, even with the correct code |
+
+Going over the request cap returns `429 RATE_LIMIT_EXCEEDED` with `details.retry_after_seconds`. The caps apply to the address whether or not an account exists for it, so the response never reveals whether an email is registered. A code that has been guessed wrong too many times is permanently invalid. Request a new one.
 
 ## Best practices
 
 - **Check headers proactively.** Monitor `X-RateLimit-Remaining` and slow down before hitting the limit rather than reacting to 429 errors.
 - **Use exponential backoff.** When you receive a 429, wait for `retry_after_seconds` before retrying. If you get repeated 429s, increase the wait time exponentially.
 - **Batch where possible.** A single search across multiple jurisdictions is one request, not one per jurisdiction.
-- **Cache results.** Entity lookups (`GET /v1/entity/:id`) are free and don't count against your rate limit. Use them to retrieve previously verified entities instead of re-verifying.
+- **Cache results.** Entity lookups (`GET /v1/entity/:id`) are free, so use them to retrieve previously verified entities instead of re-verifying. They are free in credits only: they still count toward your per-minute rate limit.
+- **Prefer webhooks to tight polling.** Each poll of `GET /v1/verify/status/:jobId` is a request against your limit. Polling every 2-3 seconds, or using a [webhook](/webhooks/), keeps well inside it.
 
 ## Need higher limits?
 

@@ -31,6 +31,12 @@ The `label` is optional — if omitted, a label like `key-1712000000` is generat
 The full API key is returned only once. Store it securely.
 :::
 
+:::note
+The first time an address is verified, any API keys and OAuth tokens that were issued for the account **before** that verification are revoked. Only credentials issued after you prove ownership of the mailbox stay valid, so nobody can hold a working credential for an address they never verified. On an account that is already verified, `verify-access` simply issues an additional key and leaves existing keys alone.
+:::
+
+Requesting a code is limited per email address, and repeated wrong codes trigger a temporary cooldown. See [Rate Limits](/guides/rate-limits/#sign-in-code-limits).
+
 ## Using your API key
 
 Include the key in the `X-API-Key` header on every request:
@@ -72,6 +78,38 @@ curl -X DELETE https://api.bizverify.co/v1/account/keys/key_xyz \
 :::note
 You cannot revoke the API key you're currently using to authenticate. Use a different key to revoke it.
 :::
+
+## Account and email
+
+`GET /v1/account` returns your account: `email`, `email_verified`, `pending_email`, `plan`, `credit_balance`, `api_keys` and `created_at`.
+
+### Change your email
+
+Changing the account email is a two-step process, so an account can never be pointed at a mailbox its owner can't read.
+
+1. **Request the change.** Your current email stays active while the change is pending.
+
+   ```bash
+   curl -X PATCH https://api.bizverify.co/v1/account \
+     -H "Content-Type: application/json" \
+     -H "X-API-Key: bv_live_abc123..." \
+     -d '{"email": "new-address@company.com"}'
+   ```
+
+   A 6-digit code is sent to the **new** address. The response is the updated account, with the requested address in `pending_email`.
+
+2. **Confirm with the code.**
+
+   ```bash
+   curl -X POST https://api.bizverify.co/v1/account/email/verify \
+     -H "Content-Type: application/json" \
+     -H "X-API-Key: bv_live_abc123..." \
+     -d '{"code": "123456"}'
+   ```
+
+   On success the new address becomes `email`, is marked verified, and `pending_email` returns to `null`.
+
+Requesting another change replaces the pending address. Errors you may see: `400 VALIDATION_ERROR` if the new address equals the current one or no change is pending, `400 INVALID_VERIFICATION_CODE` / `VERIFICATION_CODE_EXPIRED` for a bad or expired code, `409 EMAIL_ALREADY_EXISTS` if another account already uses the address, and `429 RATE_LIMIT_EXCEEDED` if too many codes were requested. See [Error Codes](/errors/).
 
 ## Credits
 
