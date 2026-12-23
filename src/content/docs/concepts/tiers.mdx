@@ -58,6 +58,8 @@ This way you never pay for data you can't get, and a single integration works ac
 
 When deep is available, responses include `"full_verification_available": true` and no `reason` field.
 
+Even where deep is available, a few businesses have no detailed record. This currently affects Texas. A deep verification of such a business returns [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable) and is refunded. Request a quick verification instead.
+
 ## Choosing a tier
 
 | You need to know… | Tier |

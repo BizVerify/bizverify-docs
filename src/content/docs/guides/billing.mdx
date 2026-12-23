@@ -135,10 +135,11 @@ Refunds are for calls that couldn't produce an answer at all:
 | Confirmed no-match | `404 ENTITY_NOT_FOUND` | Yes |
 | Too many businesses match the name | `422 TOO_MANY_MATCHES` | No — refunded |
 | No match, but absence can't be confirmed | `422 ABSENCE_UNCONFIRMED` | No — refunded |
+| Deep check of a business without a detailed record | `422 RECORD_DETAILS_UNAVAILABLE` | No — refunded |
 | Source temporarily unavailable | `503 DATA_SOURCE_UNAVAILABLE` | No — refunded |
 | Source timed out | `504 DATA_SOURCE_TIMEOUT` | No — refunded |
-| Async job ended with no match | job `failed` with `error: "No matching entity found"`, `credits_refunded: false` | Yes |
-| Async job ended without a definite answer | job `failed` / webhook `verification.failed`, `credits_refunded: true` | No — refunded |
+| Async job ended with no match | job `failed` with `error_code: "ENTITY_NOT_FOUND"`, `credits_refunded: false` | Yes |
+| Async job ended without a definite answer | job `failed` / webhook `verification.failed` with any other `error_code`, `credits_refunded: true` | No — refunded |
 | Search jurisdiction didn't answer | listed in `jurisdictions_failed` | No — not charged |
 | Search jurisdiction has more matches than it lists | listed in `jurisdictions_incomplete` | Yes |
 

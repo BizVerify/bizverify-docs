@@ -81,7 +81,7 @@ jurisdictions:
 Registries differ in what they state, so two values mean "not stated":
 
 - **`good_standing: null`** means that the registry doesn't state good standing, or that this check doesn't include it. It is not a negative result. Only `false` says that the business is not in good standing.
-- **`status: "unknown"`** means that the business is on record but its status isn't stated. Delaware (`us-de`) and New Jersey (`us-nj`) always return `unknown`: a check there confirms that the business is registered, and under which name.
+- **`status: "unknown"`** means that the business is on record but its status isn't stated. Delaware (`us-de`) and New Jersey (`us-nj`) always return `unknown`: a check there confirms that the business is registered, and under which name. In search results from Massachusetts, Slovakia and Texas, only the best matches carry the recorded status, so `unknown` on another row says nothing about that business. Verify it by name to get its status.
 
 Active companies return `good_standing: null` in Pennsylvania and France on every check, and in Kentucky and New York on quick checks. The [KYB guide](/guides/kyb-pipeline/#interpreting-status-and-good-standing) shows how to handle each combination.
 
@@ -159,6 +159,7 @@ Covers registered businesses and ones that have ended. Updated daily.
 - **Deep fields:** formation date where recorded, business address (`principal_address`) and current officers. `filing_history_summary` carries the date a business was removed from the register.
 - **Not available:** registered agent. Addresses of one-person businesses are not returned.
 - **Status:** a business that has ended reports `dissolved` or `merged`. Liquidation or bankruptcy reports `inactive`, and restructuring reports `status: "active"` with `good_standing: false`.
+- **Search:** only the best matches carry the recorded status. Other rows show `dissolved` when the business has ended and `unknown` otherwise.
 - **Names:** a renamed company is also found by its exact former name. `entity_name` is then its current name, so it can differ from the name you sent.
 - **Timing:** more verifications here than elsewhere are answered with `202` and a `job_id`. Handle [both answers](/guides/async-jobs/#when-jobs-are-async).
 
@@ -204,6 +205,13 @@ Verified against Connecticut's current official business record, updated daily.
 - **`jurisdiction_id`:** the Minnesota file number, for example `11-AA` or `1017422200027`. Verify results always use the file number. In search results only the top match carries the file number; the other rows carry the registry's record ID instead. Verify a row by name to get its file number.
 - **Deep fields:** registered agent and registered office address, officers and managers, principal executive office address, filing date, good standing, and filing history.
 - **Status:** inactive records report their status (`withdrawn`, `dissolved`, `merged`, `revoked` or `inactive`) instead of returning not found. A record whose latest filing revokes a dissolution reports `inactive`. "Active / Not In Good Standing" records report `status: "active"` with `good_standing: false`.
+
+### Texas (`us-tx`)
+
+- **`jurisdiction_id`:** the Texas taxpayer number (11 digits).
+- **Deep fields:** formation date where recorded, registered agent, officers and principal address.
+- **Search:** only the best matches carry the recorded status. Other rows show `status: "unknown"`.
+- **No detailed record:** some businesses have no detailed record with the state. A quick check confirms that they exist, with `status: "unknown"`. A deep check returns [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable), refunded.
 
 ### France (`fr`)
 

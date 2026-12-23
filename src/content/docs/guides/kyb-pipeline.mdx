@@ -19,7 +19,7 @@ Running the cheap check first keeps cost proportional to how far each counterpar
 <Tabs>
   <TabItem label="Node.js">
 ```ts
-import { BizVerify, BizVerifyError, NotFoundError } from '@bizverify/sdk';
+import { BizVerify, BizVerifyError } from '@bizverify/sdk';
 
 const biz = new BizVerify({ apiKey: 'bv_live_...' });
 
@@ -39,12 +39,11 @@ try {
     // Review or reject: see the table below.
   }
 } catch (err) {
-  if (err instanceof NotFoundError) {
+  // The codes are the same when the lookup ran as an async job (JobFailedError).
+  const code = err instanceof BizVerifyError ? err.code : undefined;
+  if (code === 'ENTITY_NOT_FOUND') {
     // No matching entity on the register — reject or route to manual review.
-  } else if (
-    err instanceof BizVerifyError &&
-    (err.code === 'ABSENCE_UNCONFIRMED' || err.code === 'TOO_MANY_MATCHES')
-  ) {
+  } else if (code === 'ABSENCE_UNCONFIRMED' || code === 'TOO_MANY_MATCHES') {
     // No definite answer (refunded). Not a "not found": ask for the exact legal name or review.
   } else {
     throw err;
@@ -54,18 +53,20 @@ try {
   </TabItem>
   <TabItem label="Python">
 ```python
-from bizverify import BizVerify, BizVerifyError, NotFoundError
+from bizverify import BizVerify, BizVerifyError
 
 biz = BizVerify(api_key="bv_live_...")
 
 try:
     result = biz.verification.verify_and_wait("Acme Holdings, Inc.", "us-ct")
-except NotFoundError:
-    ...  # No matching entity on the register — reject or route to manual review.
 except BizVerifyError as err:
-    if err.code not in ("ABSENCE_UNCONFIRMED", "TOO_MANY_MATCHES"):
+    # The codes are the same when the lookup ran as an async job (JobFailedError).
+    if err.code == "ENTITY_NOT_FOUND":
+        ...  # No matching entity on the register — reject or route to manual review.
+    elif err.code in ("ABSENCE_UNCONFIRMED", "TOO_MANY_MATCHES"):
+        ...  # No definite answer (refunded). Not a "not found": ask for the exact legal name or review.
+    else:
         raise
-    ...  # No definite answer (refunded). Not a "not found": ask for the exact legal name or review.
 else:
     # result.data is the quick result: exists, status, good_standing, ...
     status = result.data["status"]
@@ -79,11 +80,11 @@ else:
   </TabItem>
 </Tabs>
 
-A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer), which the SDKs raise as `NotFoundError`. When the lookup can't give a definite answer, it fails with `422` and is refunded; see [Verification errors](/errors/#verification-errors). Some lookups continue in the background (`202` with a `job_id`). `verifyAndWait` / `verify_and_wait` covers both cases; if such a job ends without a result, it raises `JobFailedError`. That is enough to auto-approve a clean counterparty or drop a questionable one into review — the hot-path decision most onboarding flows actually need.
+A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer). When the lookup can't give a definite answer, it fails with `422` and is refunded; see [Verification errors](/errors/#verification-errors). Some lookups continue in the background (`202` with a `job_id`). `verifyAndWait` / `verify_and_wait` covers both cases; if such a job ends without a result, it raises `JobFailedError`, whose `code` is the job's `error_code` (SDK 0.4.0 and later). That is enough to auto-approve a clean counterparty or drop a questionable one into review — the hot-path decision most onboarding flows actually need.
 
 ## Stage 2 — Enrich with deep verification
 
-For entities that pass the gate and need the full record, request deep verification. `verifyAndWait` handles the async job and returns the completed record.
+For entities that pass the gate and need the full record, request deep verification. `verifyAndWait` handles the async job and returns the completed record. A few businesses have no detailed record: the call then fails with [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable) and is refunded, so keep the quick result and collect the details another way.
 
 <Tabs>
   <TabItem label="Node.js">

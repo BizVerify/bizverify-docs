@@ -111,7 +111,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
    - `full_verification_available`: whether deep verification exists for this jurisdiction.
    - `reason`: present only when `full_verification_available` is `false`. For example, `{ "code": "jurisdiction_quick_only", "message": "..." }` when you asked for deep in a quick-only jurisdiction and received (and were charged for) a quick result.
 
-   If the business isn't on record, the call returns `404 ENTITY_NOT_FOUND` instead. That is a result, and it is billed (see [Credits & Billing](/guides/billing/#a-confirmed-no-match-is-billed)). A `422` means that the lookup couldn't give a definite answer. It is refunded (see [Verification errors](/errors/#verification-errors)).
+   If the business isn't on record, the call returns `404 ENTITY_NOT_FOUND` instead. That is a result, and it is billed (see [Credits & Billing](/guides/billing/#a-confirmed-no-match-is-billed)). A `422` means that the lookup couldn't give the answer you asked for. It is refunded (see [Verification errors](/errors/#verification-errors)).
 
 3. **Poll for results (if async)**
 

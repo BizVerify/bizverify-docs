@@ -45,7 +45,7 @@ eligible = result.data["status"] == "active" and result.data["good_standing"] is
   </TabItem>
 </Tabs>
 
-If the business isn't on record at all, `verify` fails with `404 ENTITY_NOT_FOUND` (raised as `NotFoundError` by the SDKs), so treat that as a no-match too. `422 ABSENCE_UNCONFIRMED` and `422 TOO_MANY_MATCHES` are different: the lookup could not decide, so [record the check as inconclusive](/errors/#verification-errors) and review it. Some lookups continue in the background (`202` with a `job_id`); `verifyAndWait` / `verify_and_wait` covers both cases.
+If the business isn't on record at all, `verify` fails with `404 ENTITY_NOT_FOUND` (raised as `NotFoundError` by the SDKs), so treat that as a no-match too. `422 ABSENCE_UNCONFIRMED` and `422 TOO_MANY_MATCHES` are different: the lookup could not decide, so [record the check as inconclusive](/errors/#verification-errors) and review it. Some lookups continue in the background (`202` with a `job_id`); `verifyAndWait` / `verify_and_wait` covers both cases. If such a job fails, `JobFailedError` carries the same codes in `code` (SDK 0.4.0 and later).
 
 A dissolved, revoked, or withdrawn entity should never enter onboarding as a live counterparty. Record a `null` standing in the file as "not stated by the registry", and see [Interpreting status and good standing](/guides/kyb-pipeline/#interpreting-status-and-good-standing) for the other combinations. Gating on both fields first means your AML review only spends effort on entities that are actually operating.
 
