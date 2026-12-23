@@ -37,13 +37,15 @@ This release adds seven jurisdictions and stops charging for lookups that can't 
 
 ### Changed
 - In every jurisdiction, `POST /v1/verify` returns a business only when it has the name you asked for. Case, accents, punctuation, spacing, "&" or "and", a leading "The", and how the legal form is written or whether it is given make no difference. Any other difference does: "Sunrise Properties 12 LLC" no longer returns "Sunrise Properties 13 LLC", and "Smith Consulting" no longer returns "Smyth Consulting".
+- A legal form in the name is compared with the type of business on record, where the register lists it. "Park Lane LLC" no longer returns "Park Lane Ltd.", a corporation, or an assumed business name "Park Lane".
+- With `entity_type`, `POST /v1/verify` returns only a business of that type. When the name belongs to a business of another type, the response is a refunded `422 ABSENCE_UNCONFIRMED` that names the type.
 - `confidence` in `POST /v1/search` and `POST /v1/checker` is `0.85` or higher only for the name you asked for. Similar names score at most `0.8`, closest first. If you compare `confidence` with your own threshold, use `0.85`.
 - `POST /v1/verify` no longer charges for a "not found" when a name matches too many records to review them all and none has the name you asked for. It returns `422 TOO_MANY_MATCHES`. This applies in `gb`, `fr`, `ie`, `us-al`, `us-ca`, `us-de`, `us-id`, `us-ky`, `us-ma`, `us-mo`, `us-nd`, `us-nj`, `us-ny`, `us-ri` and `us-wi`, and in `cz`, `fi`, `lv`, `sk` and `us-dc`. When the matches could all be reviewed and none has that name, Czechia returns `ABSENCE_UNCONFIRMED`, and Finland does so only when the request doesn't show that you mean a company (otherwise it is a charged `404`). Norway and Pennsylvania return `ABSENCE_UNCONFIRMED` in both cases.
 - Reusing an `Idempotency-Key` on `POST /v1/verify` with a different request body returns `422 IDEMPOTENCY_KEY_REUSED`. It previously returned the first request's result. Retrying the same request works as before, and `409 IDEMPOTENCY_CONFLICT` still means that the first request is running.
 - When lookups in a jurisdiction keep failing, `POST /v1/verify` answers immediately with `503 DATA_SOURCE_UNAVAILABLE` (not charged) instead of timing out or returning a job that fails later. `details.retry_after_seconds` and the `Retry-After` header say how long to wait. Recently verified companies are still answered from the stored result (`cached: true`, charged as usual). `POST /v1/search` lists such a jurisdiction in `jurisdictions_failed`, not charged.
 - `POST /v1/search` without `jurisdiction` covers the seven new jurisdictions, which adds up to 14 credits per search. `GET /v1/config` and `GET /v1/jurisdictions` list them, and Finland is no longer listed as coming soon.
 - Quick checks in Kentucky and New York return `good_standing: null` for active companies, because these registries record standing separately from status. Companies that are no longer active return `false`. A deep check in Kentucky returns the recorded standing.
-- When several records have the same name, `POST /v1/verify` and `POST /v1/search` put the one with the legal form you asked for first, then the requested `entity_type`, then the active record.
+- When several records have the same name, `POST /v1/verify` and `POST /v1/search` put the one with the legal form you asked for first, then the requested `entity_type`, then a legal entity before an assumed business name, then the active record, then the one spelled exactly as you wrote it.
 - An identical `POST /v1/search` within 10 minutes may return the same results as the previous one. It is charged as usual. Empty results are never reused.
 - `POST /v1/verify` returns `202` and a `job_id` when an official data source is briefly at capacity. These lookups previously failed. If the job can't complete, it fails and is refunded.
 - Several jurisdictions answer faster, and asynchronous verifications finish sooner when a retry can't change the answer, for example when there is no match.
@@ -60,6 +62,8 @@ This release adds seven jurisdictions and stops charging for lookups that can't 
   - The active record is returned ahead of inactive or dissolved ones with the same name in `us-fl`, `us-ky`, `us-mo`, `us-nj`, `us-ny` and `us-ri`.
   - New York and Missouri no longer return a company with a similar name when an exact match exists.
   - New Jersey finds companies when the name includes its legal suffix ("Johnson & Johnson Inc").
+  - France finds companies when the name includes a legal form that the register keeps separately ("Doctolib SAS").
+  - A stored result is reused only for the name as you spelled it, apart from letter case and extra spaces. Different companies can have names that differ only in punctuation.
   - Names with characters such as "&" are matched and returned correctly in Delaware, Florida and Missouri.
 - Deep checks of Kentucky companies with a long record complete. They could end in `504 DATA_SOURCE_TIMEOUT` or a failed job.
 - Status and good standing:

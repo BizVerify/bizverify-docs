@@ -173,11 +173,17 @@ Handle both the same way: don't retry immediately, and read `GET /v1/jurisdictio
 
 `POST /v1/verify` returns a business only when it has the name you asked for. These differences don't matter:
 
-- upper and lower case, accents, punctuation and spacing
+- upper and lower case, accents, punctuation, and whether two words are written together ("Word Smith" and "WordSmith")
 - "&" or "and", and "The" at the start of the name
 - how the legal form is written, or whether you give it: "Acme", "Acme, L.L.C." and "ACME LLC" are the same name
 
-Any other difference makes it another business: a letter, a number, a plural, or an abbreviated word such as "Intl". So does a conflicting legal form, such as "Acme Inc" for "ACME LLC". A misspelled name is therefore not found. In Finland and Slovakia, a company is also found by its exact former name.
+When several businesses fit, the one spelled exactly as you wrote it comes first.
+
+Any other difference makes it another business: a letter, a number, a plural, a symbol such as "+" or "#", or an abbreviated word such as "Intl". "P & A Corporation" is not "Panda Corporation" either. A misspelled name is therefore not found.
+
+A conflicting legal form makes it another business too, such as "Acme Inc" for "ACME LLC". The type of business on record counts as well, where the register lists it: "Acme LLC" is not "ACME", a nonprofit, or "ACME LTD", a corporation. In Finland and Slovakia, a company is also found by its exact former name.
+
+Some US registers, such as Oregon and Minnesota, also list assumed business names. An assumed name is returned only when no company has that name and the name you send has no legal form such as "LLC" that the assumed name lacks. It shows that somebody trades under the name, not that a company of that name exists.
 
 When the lookup found a similar name, the response includes the closest one, in `message` and in `details.best_match`. If that is the business you mean, verify it by that name:
 
@@ -218,7 +224,25 @@ In some jurisdictions the available records don't cover every business. They may
 }
 ```
 
-It can occur in these jurisdictions:
+`ABSENCE_UNCONFIRMED` also answers a request with an `entity_type` when the name belongs to a business of another type. This can happen in every jurisdiction. The `message` names the business and its type:
+
+```json
+{
+  "error": {
+    "code": "ABSENCE_UNCONFIRMED",
+    "message": "\"HARBOR LANE\" is registered with the entity type \"nonprofit\", not \"llc\".",
+    "details": {
+      "entity_name": "Harbor Lane",
+      "jurisdiction": "us-co",
+      "best_match": "HARBOR LANE",
+      "confidence": 1
+    },
+    "suggestion": "If that is the business you mean, send the request with entity_type \"nonprofit\" or without entity_type. Repeating the same request will not change the result."
+  }
+}
+```
+
+Without a match on the name, it can occur in these jurisdictions:
 
 - **Norway (`no`) and Pennsylvania (`us-pa`):** for every name without a match.
 - **Czechia (`cz`):** for every name without a match, unless too many businesses match to review them all. That returns `TOO_MANY_MATCHES`.

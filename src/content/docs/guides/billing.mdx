@@ -143,9 +143,9 @@ Refunds are for calls that couldn't produce an answer at all:
 | Search jurisdiction didn't answer | listed in `jurisdictions_failed` | No — not charged |
 | Search jurisdiction has more matches than it lists | listed in `jurisdictions_incomplete` | Yes |
 
-In a few jurisdictions the records can't prove that a business doesn't exist, so a no-match there is refunded. See [Unconfirmed absence](/errors/#unconfirmed-absence).
+In a few jurisdictions the records can't prove that a business doesn't exist, so a no-match there is refunded. The same applies when the name belongs to a business of another `entity_type` than the one you sent. See [Unconfirmed absence](/errors/#unconfirmed-absence).
 
-A confirmed no-match may be answered from a short-lived memory instead of looking again. If you repeat the same not-found verification within about an hour, you can get the same `404 ENTITY_NOT_FOUND` straight back, and it is **still billed**: you are paying for the answer, wherever it comes from. Spelling variants of a name (punctuation, `&` versus `and`, `LLC` versus `L.L.C.`, `Corporation` versus `Corp`, extra spaces) share the same remembered result. A deep verification with `force_refresh: true` always looks again. Use an `Idempotency-Key` header on `POST /v1/verify` so a network retry of the same request replays the original answer instead of charging twice. A key belongs to one request body: sending it with a different one returns `422 IDEMPOTENCY_KEY_REUSED`.
+A confirmed no-match may be answered from a short-lived memory instead of looking again. If you repeat the same not-found verification within about an hour, you can get the same `404 ENTITY_NOT_FOUND` straight back, and it is **still billed**: you are paying for the answer, wherever it comes from. The remembered result applies to the name as you spelled it, apart from letter case and extra spaces. A deep verification with `force_refresh: true` always looks again. Use an `Idempotency-Key` header on `POST /v1/verify` so a network retry of the same request replays the original answer instead of charging twice. A key belongs to one request body: sending it with a different one returns `422 IDEMPOTENCY_KEY_REUSED`.
 
 In rare cases, refunds can also be issued manually by BizVerify support. Contact [support@bizverify.co](mailto:support@bizverify.co) if you believe a charge was incorrect.
 

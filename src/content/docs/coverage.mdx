@@ -205,6 +205,7 @@ Verified against Connecticut's current official business record, updated daily.
 - **`jurisdiction_id`:** the Minnesota file number, for example `11-AA` or `1017422200027`. Verify results always use the file number. In search results only the top match carries the file number; the other rows carry the registry's record ID instead. Verify a row by name to get its file number.
 - **Deep fields:** registered agent and registered office address, officers and managers, principal executive office address, filing date, good standing, and filing history.
 - **Status:** inactive records report their status (`withdrawn`, `dissolved`, `merged`, `revoked` or `inactive`) instead of returning not found. A record whose latest filing revokes a dissolution reports `inactive`. "Active / Not In Good Standing" records report `status: "active"` with `good_standing: false`.
+- **Names:** the register also lists assumed names. See [Name matching](/errors/#name-matching).
 
 ### Texas (`us-tx`)
 
@@ -218,7 +219,7 @@ Verified against Connecticut's current official business record, updated daily.
 - **`jurisdiction_id`:** the SIREN (9 digits).
 - **Deep fields:** officers (company directors, including corporate officers), head-office address (`principal_address`), creation date (`formation_date`), legal form (`entity_type`), and status.
 - **Status:** ceased companies report `status: "dissolved"` with `good_standing: false` and their closure date. Active companies report `good_standing: null`, on quick and deep checks, because the register does not record standing for active companies.
-- **Names:** accented names match their unaccented register entries, so "Société Générale" finds "SOCIETE GENERALE".
+- **Names:** accented names match their unaccented register entries, so "Société Générale" finds "SOCIETE GENERALE". You can add the legal form ("Doctolib SAS"). It must be the one on record.
 - **Aliases (MCP tools):** "France" and "French Republic" resolve to `fr`.
 
 ### Ireland (`ie`)
