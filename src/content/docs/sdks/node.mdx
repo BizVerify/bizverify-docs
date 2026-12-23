@@ -134,7 +134,7 @@ app.post('/webhooks/bizverify', express.raw({ type: 'application/json' }), (req,
 const biz = new BizVerify({
   apiKey: 'bv_live_...',
   baseUrl: 'https://api.bizverify.co',  // default
-  maxRetries: 2,                          // retries on 5xx
+  maxRetries: 2,                          // automatic retries, see the README
   timeout: 30_000,                        // milliseconds
 });
 ```

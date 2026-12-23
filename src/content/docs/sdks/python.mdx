@@ -132,7 +132,7 @@ def bizverify_webhook():
 client = BizVerify(
     api_key="bv_live_...",
     base_url="https://api.bizverify.co",  # default
-    max_retries=2,                          # retries on 5xx
+    max_retries=2,                          # automatic retries, see the README
     timeout=30.0,                           # seconds
 )
 

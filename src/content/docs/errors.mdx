@@ -25,7 +25,7 @@ All API errors return a consistent JSON structure:
 | `details` | object? | Additional context (varies by error) |
 | `suggestion` | string? | Actionable hint for resolving the error. Present on most errors, omitted when there is nothing useful to add. Log it and, for agents and UIs, surface it to the user. |
 
-`code` is stable and safe to branch on. `message` and `suggestion` are written for humans and may be reworded over time, so don't match on their text. The shape is the same on every endpoint, including [MCP tool errors](/mcp/setup/) and the SDK error types.
+`code` is stable and safe to branch on. `message` and `suggestion` are written for humans and may be reworded over time, so don't match on their text. The shape is the same on every REST endpoint, and the SDK error types expose the same fields. [MCP tools](/mcp/setup/) report errors as text instead, with `isError: true`: `Error [CODE]: message`, followed by the suggestion when there is one.
 
 ## Error codes
 
@@ -38,6 +38,7 @@ All API errors return a consistent JSON structure:
 | `API_KEY_REVOKED` | 401 | API key has been revoked |
 | `INVALID_CREDENTIALS` | 401 | The current password you supplied is incorrect (password change, account deletion) |
 | `EMAIL_NOT_VERIFIED` | 403 | Email must be verified before using paid endpoints |
+| `AUTHENTICATION_REQUIRED` | MCP only | The MCP tool needs a signed-in user or an API key |
 | `INSUFFICIENT_SCOPE` | 403 | OAuth token lacks required scope |
 | `FORBIDDEN` | 403 | Action not permitted. Also returned when an OAuth access token calls an endpoint that requires an API key (`POST /v1/account/keys`, `PATCH /v1/account`, `POST /v1/account/email/verify`): `This operation requires API key authentication` |
 | `ACCOUNT_DELETED` | 403 | Account has been deleted |

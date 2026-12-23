@@ -88,12 +88,14 @@ For entities that pass the gate and need the full record, request deep verificat
 <Tabs>
   <TabItem label="Node.js">
 ```ts
+import type { DeepVerificationData } from '@bizverify/sdk';
+
 const job = await biz.verification.verifyAndWait(
   { entity_name: 'Acme Holdings, Inc.', jurisdiction: 'us-ct', verification_level: 'deep' },
   { timeoutMs: 120_000 },
 );
 
-const record = job.data;
+const record = job.data as DeepVerificationData | undefined;
 record?.registered_agent;   // { name, address }
 record?.officers;           // [{ name, title, address }]
 record?.principal_address;

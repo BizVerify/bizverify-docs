@@ -145,9 +145,9 @@ MCP clients and other OAuth clients authenticate with an OAuth 2.1 access token 
 | Scope | Allows |
 |-------|--------|
 | `verify` | Verification, search and job status (MCP `verify_business`, `search_entities`, `check_job_status`) |
-| `account:read` | `GET /v1/account`, `GET /v1/account/usage`, `GET /v1/account/data-export`, `GET /v1/account/webhook-secret` |
+| `account:read` | `GET /v1/account`, `GET /v1/account/usage`, `GET /v1/account/data-export`, `GET /v1/account/webhook-secret` (MCP `get_account`, `get_entity`, `get_entity_history`) |
 | `account:write` | Password change, account deletion, key revocation, webhook secret rotation |
-| `billing` | `GET /v1/billing`, `POST /v1/billing/purchase` |
+| `billing` | `GET /v1/billing`, `POST /v1/billing/purchase` (MCP `purchase_credits`) |
 
 A client that registers (`POST /oauth/register`) or authorizes without a `scope` gets `verify account:read billing`. `account:write` is never granted by default and must be requested explicitly; the consent screen lists what is granted. Even with `account:write`, creating API keys and changing the account email need an API key: OAuth tokens get `403 FORBIDDEN` there. API keys grant every scope.
 

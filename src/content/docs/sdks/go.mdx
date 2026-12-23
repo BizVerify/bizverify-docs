@@ -61,7 +61,7 @@ job, err := client.Verification.VerifyAndWait(ctx, bv.VerifyParams{
 }, &bv.PollOptions{
     PollInterval: 2 * time.Second,
     Timeout:      120 * time.Second,
-    OnStatusChange: func(status *bv.JobStatusResponse) {
+    OnStatusChange: func(status bv.JobStatusResponse) {
         log.Printf("Status: %s\n", status.Status)
     },
 })
@@ -71,10 +71,11 @@ job, err := client.Verification.VerifyAndWait(ctx, bv.VerifyParams{
 
 ```go
 // Single page
+limit := 10
 resp, err := client.Search.Find(ctx, bv.SearchParams{
     EntityName:   "Acme",
     Jurisdiction: "us-fl",
-    Limit:        10,
+    Limit:        &limit,
 })
 for _, r := range resp.Results {
     fmt.Printf("%s (confidence: %.2f)\n", r.EntityName, r.Confidence)

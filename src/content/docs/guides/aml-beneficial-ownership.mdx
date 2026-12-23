@@ -56,12 +56,14 @@ Deep verification returns the registry-listed people and the agent for service o
 <Tabs>
   <TabItem label="Node.js">
 ```ts
+import type { DeepVerificationData } from '@bizverify/sdk';
+
 const job = await biz.verification.verifyAndWait(
   { entity_name: 'Acme Trading Ltd', jurisdiction: 'gb', verification_level: 'deep' },
   { timeoutMs: 120_000 },
 );
 
-const record = job.data;
+const record = job.data as DeepVerificationData | undefined;
 for (const officer of record?.officers ?? []) {
   // Feed officer.name into your sanctions / PEP / UBO screening.
 }

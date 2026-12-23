@@ -46,7 +46,7 @@ You'll receive a `429 Too Many Requests` response:
 }
 ```
 
-Every `429` carries both `details.retry_after_seconds` and a standard `Retry-After` response header with the same value, in seconds: the per-API-key limit, the per-IP limits (sign-in codes, OAuth, the free checker), the per-email code limits, the [account limits](#account-limits), MCP rate limits, and webhook secret rotation. Wait that long before retrying. `X-RateLimit-Reset` remains available on the per-key endpoints for proactive pacing.
+Every `429` carries both `details.retry_after_seconds` and a standard `Retry-After` response header with the same value, in seconds: the per-API-key limit, the per-IP limits (sign-in codes, OAuth, the free checker), the per-email code limits, the [account limits](#account-limits), and webhook secret rotation. MCP rate limits send the `Retry-After` header too, but with a JSON-RPC error body that states the wait only in its `message`. Wait that long before retrying. `X-RateLimit-Reset` remains available on the per-key endpoints for proactive pacing.
 
 See the full error format in the [Error Codes](/errors/) reference.
 

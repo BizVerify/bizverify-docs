@@ -106,13 +106,16 @@ if best and best.confidence > 0.9:
 For an existing CRM, run [deep verification](/concepts/tiers) over your accounts to attach the structured record — `entity_type`, `formation_date`, `registered_agent`, `principal_address`, and the `jurisdiction_id`. Deep verifications are asynchronous; use [webhooks](/webhooks) to collect results without blocking your batch.
 
 ```ts
+import type { DeepVerificationData } from '@bizverify/sdk';
+
 const job = await biz.verification.verifyAndWait(
   { entity_name: account.name, jurisdiction: account.jurisdiction, verification_level: 'deep' },
   { timeoutMs: 120_000 },
 );
-account.entityType = job.data?.entity_type;
-account.foundedOn = job.data?.formation_date;
-account.registryId = job.data?.jurisdiction_id;
+const record = job.data as DeepVerificationData | undefined;
+account.entityType = record?.entity_type;
+account.foundedOn = record?.formation_date;
+account.registryId = record?.jurisdiction_id;
 ```
 
 ## Dedupe on the `jurisdiction_id`
