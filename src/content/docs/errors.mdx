@@ -49,6 +49,7 @@ All API errors return a consistent JSON structure:
 |------|------|-------------|
 | `INSUFFICIENT_CREDITS` | 402 | Not enough credits for this operation |
 | `PAYMENT_FAILED` | 402 | Payment processing failed |
+| `PAYMENTS_UNAVAILABLE` | 503 | Checkout is temporarily unavailable, so no checkout session was created and you were not charged. Returned by `POST /v1/billing/purchase` and MCP `purchase_credits`. Try again later |
 
 ### Validation errors
 
@@ -56,23 +57,44 @@ All API errors return a consistent JSON structure:
 |------|------|-------------|
 | `VALIDATION_ERROR` | 400 | Request body, query, or path params failed validation. Includes a malformed (non-UUID) job, entity or key ID, and an `entity_name` / `query` with no letter or digit (`… must contain at least one letter or digit`) on `POST /v1/verify`, `POST /v1/search`, the free checker `POST /v1/checker` and the MCP tools. Validation runs before authentication and before any charge |
 | `JURISDICTION_NOT_SUPPORTED` | 400 | Jurisdiction code is not recognized, not active, or [temporarily unavailable](/coverage/#availability). No credits are charged |
+| `INVALID_JURISDICTION` | MCP only | An MCP tool could not resolve the jurisdiction you named. The message suggests close codes. No credits are charged |
 | `INVALID_VERIFICATION_CODE` | 400 | OTP code is incorrect, already used, no longer redeemable after too many wrong guesses, sent to an address the account no longer has, or refused during a temporary cooldown after repeated wrong codes. Request a new code. |
 | `VERIFICATION_CODE_EXPIRED` | 400 | OTP code has expired (15-minute window). Request a new one. |
 | `TERMS_NOT_ACCEPTED` | 422 | Must accept terms of service |
+
+### Verification errors
+
+These codes answer a `POST /v1/verify` request. Three of them, `ENTITY_NOT_FOUND`, `TOO_MANY_MATCHES` and `ABSENCE_UNCONFIRMED`, come from lookups that completed, and only the first one means that the business isn't registered.
+
+| Code | HTTP | Description | Charged? | Retry? |
+|------|------|-------------|----------|--------|
+| `ENTITY_NOT_FOUND` | 404 | The lookup completed and the business isn't on record in that jurisdiction | Yes, [a confirmed no-match is a result](/guides/billing/#a-confirmed-no-match-is-billed) | No. Check the name or the jurisdiction |
+| `TOO_MANY_MATCHES` | 422 | Too many businesses match the name to identify one with confidence | No, refunded | Not with the same name. Use the full legal name, including its suffix |
+| `ABSENCE_UNCONFIRMED` | 422 | No close match, but the available records can't prove that the business doesn't exist. See [Unconfirmed absence](#unconfirmed-absence) | No, refunded | Not with the same name. Check the exact legal name, or list similar names with `POST /v1/search` |
+| `DATA_SOURCE_UNAVAILABLE` | 503 | The official data source is temporarily unavailable | No, refunded | Yes, after `Retry-After` when the response has one. See [Data source unavailable](#data-source-unavailable) |
+| `DATA_SOURCE_TIMEOUT` | 504 | The official data source did not respond in time | No, refunded | Yes, later |
+| `IDEMPOTENCY_CONFLICT` | 409 | A request with the same `Idempotency-Key` is still being processed | No, only the original request is | Yes. Wait, then retry with the same key to receive the original response |
+| `IDEMPOTENCY_KEY_REUSED` | 422 | The `Idempotency-Key` was already used with a different request body | No | Not with this key. Use a new key for each distinct request |
+
+A refunded error releases the `Idempotency-Key`, so you can use it again, with the same request or a corrected one.
+
+A verification that continues as an [async job](/guides/async-jobs/) reports the same outcomes in the job's `error` text, without a code. On a failed job, `credits_refunded: false` with `"No matching entity found"` is a confirmed no-match. `credits_refunded: true` means that there was no definite answer, whether because of the name or because the data source was unavailable.
+
+`POST /v1/search` doesn't return `TOO_MANY_MATCHES`, `ABSENCE_UNCONFIRMED` or the `DATA_SOURCE_*` codes. It answers `200` and lists the affected jurisdictions in [`jurisdictions_failed` or `jurisdictions_incomplete`](/guides/async-jobs/#search).
 
 ### Not found errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
 | `NOT_FOUND` | 404 | Resource or route not found (unknown routes use the same error envelope) |
-| `ENTITY_NOT_FOUND` | 404 | Entity ID does not exist |
+| `ENTITY_NOT_FOUND` | 404 | On `GET /v1/entity/:id` and its history: the entity ID does not exist, not charged. On `POST /v1/verify`: see [Verification errors](#verification-errors) |
 | `JOB_NOT_FOUND` | 404 | Job ID does not exist |
 
 ### Rate limiting
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests. Wait `details.retry_after_seconds` (also sent as the `Retry-After` header) before retrying. Also returned when too many verification codes are requested for one email address. Every `429` carries a `Retry-After` header with the same value. See [Rate Limits](/guides/rate-limits/). |
+| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests. Wait `details.retry_after_seconds` (also sent as the `Retry-After` header) before retrying. Also returned when too many verification codes are requested for one email address, for more than 10 checkout sessions per hour, and for more than 5 password attempts per 15 minutes. No credits are charged. See [Rate Limits](/guides/rate-limits/). |
 | `FREE_TIER_CAPACITY` | 429 | The free [`/v1/checker`](https://api.bizverify.co/reference) endpoint is momentarily at capacity. Retry after `details.retry_after_seconds` (about 5 seconds), or use an API key to avoid the free-tier ceiling. This is not a limit on your account. |
 
 ### Conflict errors
@@ -81,15 +103,16 @@ All API errors return a consistent JSON structure:
 |------|------|-------------|
 | `EMAIL_ALREADY_EXISTS` | 409 | The address is already used by another account (returned when confirming an [email change](/authentication/#change-your-email)) |
 | `ALREADY_REFUNDED` | 409 | Job has already been refunded |
-| `IDEMPOTENCY_CONFLICT` | 409 | A request with the same `Idempotency-Key` is still being processed. Wait and retry with the same key to receive the original response. |
+
+For `IDEMPOTENCY_CONFLICT`, see [Verification errors](#verification-errors).
 
 ### Server errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `DATA_SOURCE_UNAVAILABLE` | 503 | The official data source is temporarily unavailable. Credits are refunded; retry later. |
-| `DATA_SOURCE_TIMEOUT` | 504 | The official data source did not respond in time. Credits are refunded; retry later. |
-| `INTERNAL_ERROR` | 500 | Unexpected server error |
+| `INTERNAL_ERROR` | 500 | Unexpected server error. Retry later, and contact support if it persists |
+
+`503` and `504` codes are listed where they apply: `DATA_SOURCE_UNAVAILABLE` and `DATA_SOURCE_TIMEOUT` under [Verification errors](#verification-errors), `PAYMENTS_UNAVAILABLE` under [Billing errors](#billing-errors).
 
 ## Example error responses
 
@@ -111,7 +134,7 @@ All API errors return a consistent JSON structure:
 
 ### Invalid jurisdiction
 
-Returned for codes that are unknown or not currently active. `details.suggestions` lists up to three close, valid codes when there are any. Check [Coverage](/coverage/) for what is available. No credits are charged.
+Returned for codes that are unknown or not currently active. `details.suggestions` lists close, valid codes when there are any. Check [Coverage](/coverage/) for what is available. No credits are charged.
 
 ```json
 {
@@ -143,6 +166,79 @@ An active jurisdiction can also be [temporarily unavailable](/coverage/#availabi
 ```
 
 Handle both the same way: don't retry immediately, and read `GET /v1/jurisdictions` (`active`) to see what is available.
+
+### Unconfirmed absence
+
+In some jurisdictions the available records don't cover every business. They may leave out companies that have ended, very new ones, or some kinds of business. When a name has no close match there, "not found" would claim too much, so the response is `422 ABSENCE_UNCONFIRMED` and the credits are refunded.
+
+```json
+{
+  "error": {
+    "code": "ABSENCE_UNCONFIRMED",
+    "message": "No current registration matches this name, but that does not prove the business never existed: ended or uncovered registrations may be missing from the available records.",
+    "details": {
+      "jurisdiction": "no"
+    },
+    "suggestion": "Check the exact legal name, or use POST /v1/search to list similar names. Retrying the same name will not change the result."
+  }
+}
+```
+
+It can occur in these jurisdictions:
+
+- **Norway (`no`) and Pennsylvania (`us-pa`):** for every name without a close match.
+- **Czechia (`cz`):** for every name without a close match, unless too many businesses match to review them all. That returns `TOO_MANY_MATCHES`.
+- **Finland (`fi`):** when the request doesn't show that you mean a company. If you send `entity_type`, any value other than `llc`, `corporation`, `lp`, `llp` or `general_partnership` can return it. Without `entity_type`, a name without a company form such as "Oy", "Oyj" or "Ky" can return it.
+
+Show it to your users as "could not be confirmed", not as "not registered". A search in these jurisdictions that finds nothing lists the jurisdiction in `jurisdictions_failed` and doesn't charge for it.
+
+### Too many matches
+
+```json
+{
+  "error": {
+    "code": "TOO_MANY_MATCHES",
+    "message": "Too many businesses match this name to identify one with confidence. Try again with the full legal name as registered, including its suffix (LLC, Inc., Corp.)."
+  }
+}
+```
+
+### Data source unavailable
+
+When recent lookups in a jurisdiction have been failing, the API answers at once and says when to try again. `details.retry_after_seconds` and the `Retry-After` header carry the same number of seconds.
+
+```http
+HTTP/1.1 503 Service Unavailable
+Retry-After: 45
+```
+
+```json
+{
+  "error": {
+    "code": "DATA_SOURCE_UNAVAILABLE",
+    "message": "Verification could not be completed: the data source is temporarily unavailable.",
+    "details": {
+      "jurisdiction": "us-or",
+      "retry_after_seconds": 45
+    },
+    "suggestion": "You were not charged. Try again in about 45 seconds."
+  }
+}
+```
+
+Other `503` responses have no `Retry-After` header. Use your own backoff for those. One of them doesn't go away with a retry: a deep verification of a Texas business that has no detailed state record. You can recognize it by `details.jurisdiction` being `us-tx` without a `retry_after_seconds`. Use a quick verification instead.
+
+### Idempotency key reused
+
+```json
+{
+  "error": {
+    "code": "IDEMPOTENCY_KEY_REUSED",
+    "message": "This Idempotency-Key was already used with different request parameters.",
+    "suggestion": "Use a new Idempotency-Key for each distinct request, and reuse a key only to retry the same request."
+  }
+}
+```
 
 ### Rate limit exceeded
 

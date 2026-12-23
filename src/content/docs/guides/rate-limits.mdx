@@ -8,6 +8,8 @@ description: Default rate limits, response headers, and how to handle 429 errors
 | Context | Limit | Scope |
 |---------|-------|-------|
 | REST API (authenticated) | 60 requests/minute | Per API key |
+| MCP with an API key | The key's limit, 60 requests/minute by default | Per API key |
+| MCP connected through OAuth | 60 requests/minute | Per account |
 | MCP (unauthenticated) | 20 requests/minute | Per IP address |
 | Sign-in and OAuth endpoints | Per-minute limit | Per IP address |
 
@@ -44,9 +46,22 @@ You'll receive a `429 Too Many Requests` response:
 }
 ```
 
-Every `429` carries both `details.retry_after_seconds` and a standard `Retry-After` response header with the same value, in seconds: the per-API-key limit, the per-IP limits (sign-in codes, OAuth, the free checker), the per-email code limits, MCP rate limits, and webhook secret rotation. Wait that long before retrying. `X-RateLimit-Reset` remains available on the per-key endpoints for proactive pacing.
+Every `429` carries both `details.retry_after_seconds` and a standard `Retry-After` response header with the same value, in seconds: the per-API-key limit, the per-IP limits (sign-in codes, OAuth, the free checker), the per-email code limits, the [account limits](#account-limits), MCP rate limits, and webhook secret rotation. Wait that long before retrying. `X-RateLimit-Reset` remains available on the per-key endpoints for proactive pacing.
 
 See the full error format in the [Error Codes](/errors/) reference.
+
+A `503` can carry the same two values when a jurisdiction is temporarily unavailable. That is not a limit on your account. See [Data source unavailable](/errors/#data-source-unavailable).
+
+## Account limits
+
+These limits apply per account, whichever API key or OAuth token you use:
+
+| Operation | Limit |
+|-----------|-------|
+| Creating a checkout session: `POST /v1/billing/purchase` and MCP `purchase_credits` together | 10 per hour |
+| Requests that check your password: `PUT /v1/account/password` and `DELETE /v1/account` together | 5 per 15 minutes, right or wrong |
+
+Going over returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
 
 ## Sign-in code limits
 
@@ -65,7 +80,7 @@ Going over a request cap returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After` an
 
 - **Check headers proactively.** Monitor `X-RateLimit-Remaining` and slow down before hitting the limit rather than reacting to 429 errors.
 - **Use exponential backoff.** When you receive a 429, wait for `Retry-After` (equal to `details.retry_after_seconds`) before retrying. If you get repeated 429s, increase the wait time exponentially.
-- **Batch where possible.** A single search across multiple jurisdictions is one request against your rate limit, not one per jurisdiction. Credits are still charged per jurisdiction: an auto-search (no `jurisdiction`) costs up to 42 credits today, so pass `jurisdiction` when you know it.
+- **Batch where possible.** A single search across multiple jurisdictions is one request against your rate limit, not one per jurisdiction. Credits are still charged per jurisdiction: an auto-search (no `jurisdiction`) costs up to 56 credits today, so pass `jurisdiction` when you know it.
 - **Cache results.** Entity lookups (`GET /v1/entity/:id`) are free, so use them to retrieve previously verified entities instead of re-verifying. They are free in credits only: they still count toward your per-minute rate limit.
 - **Prefer webhooks to tight polling.** Each poll of `GET /v1/verify/status/:jobId` is a request against your limit. Polling every 2-3 seconds, or using a [webhook](/webhooks/), keeps well inside it.
 
