@@ -15,12 +15,12 @@ Answers the core question: **does this business exist, and is it currently activ
 
 Returns:
 - `exists`
-- `status` (active, inactive, dissolved, suspended, revoked, etc.)
-- `good_standing` (`true`, `false`, or `null` where the registry doesn't record standing)
+- `status` (`active`, `inactive`, `dissolved`, `suspended`, `revoked`, `merged`, `withdrawn`, or `unknown` where the registry doesn't state it)
+- `good_standing` (`true`, `false`, or `null` for "not stated", which is [not a negative result](/coverage/#reading-status-and-good_standing))
 - `entity_name` (canonical / registered form)
 - `jurisdiction`
 
-Use quick check when you need to confirm a counterparty is real and operational — onboarding forms, invoice validation, lead qualification, real-time flows where sub-second latency matters.
+Use quick check when you need to confirm a counterparty is real and operational — onboarding forms, invoice validation, lead qualification and real-time flows.
 
 ## Deep verification
 
