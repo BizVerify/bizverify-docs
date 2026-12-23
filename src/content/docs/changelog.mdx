@@ -24,6 +24,7 @@ This release adds seven jurisdictions and stops charging for lookups that can't 
   - Norway (`no`) and Czechia (`cz`): formation date where recorded, business address and current officers.
   - Finland (`fi`): formation date where recorded and business address. Officers are not available.
   - Latvia (`lv`) and Slovakia (`sk`): formation date where recorded, business address and current officers. Companies that have ended are included. In Slovakia, a renamed company is also found by its exact former name, and `entity_name` is its current name.
+  - In Norway, Finland and Latvia, a verification needs the registered name, with or without accents. A name that differs by a letter or a number is not taken for the same business. `POST /v1/search` lists similar names.
 - Error code `ABSENCE_UNCONFIRMED` (`422`, refunded). In Norway, Czechia, Pennsylvania and in some cases Finland, the available records leave out some businesses, such as ones that have ended. A name without a close match there returns this code instead of a charged `404 ENTITY_NOT_FOUND`. A `POST /v1/search` that finds nothing there lists the jurisdiction in `jurisdictions_failed`, not charged. See [Unconfirmed absence](/errors/#unconfirmed-absence).
 - Error code `TOO_MANY_MATCHES` (`422`, refunded). Too many businesses match the name to identify one. Retry with the full legal name, including its suffix.
 - Error code `RECORD_DETAILS_UNAVAILABLE` (`422`, refunded). A deep check of a Texas (`us-tx`) business that has no detailed state record returns it at once, instead of `503 DATA_SOURCE_UNAVAILABLE`. Use a quick check for that business. Retrying the deep check gives the same answer. See [Record details unavailable](/errors/#record-details-unavailable).
@@ -57,6 +58,7 @@ This release adds seven jurisdictions and stops charging for lookups that can't 
   - New York and Missouri no longer return a company with a similar name when an exact match exists.
   - New Jersey finds companies when the name includes its legal suffix ("Johnson & Johnson Inc").
   - Names with characters such as "&" are matched and returned correctly in Delaware, Florida and Missouri.
+- Deep checks of Kentucky companies with a long record complete. They could end in `504 DATA_SOURCE_TIMEOUT` or a failed job.
 - Status and good standing:
   - Quick checks in Texas (`us-tx`) and Massachusetts (`us-ma`) return the recorded `status` and `good_standing` instead of `status: "unknown"`. A Texas business without a detailed state record still returns `unknown`.
   - Texas companies whose registration has ended are reported as `inactive`, and California companies recorded as "Inactive" are no longer returned as `active`.

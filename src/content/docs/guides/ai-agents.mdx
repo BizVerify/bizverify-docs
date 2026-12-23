@@ -120,20 +120,23 @@ response = client.messages.create(
 The `bizverify-agents` package provides LangChain tools with built-in execution — no manual tool call routing needed.
 
 ```bash
-pip install bizverify-agents[langchain]
+pip install "bizverify-agents[langchain]" "langchain>=1.0" langchain-openai
 ```
 
+The `langchain` package provides the agent and `langchain-openai` the model in this example. Use the integration package of your own model provider instead if you prefer. LangChain 1.0 needs Python 3.10 or later.
+
 ```python
+from langchain.agents import create_agent
 from langchain_openai import ChatOpenAI
-from langgraph.prebuilt import create_react_agent
 from bizverify_agents.langchain import BizVerifyTools
 
 tools = BizVerifyTools(api_key="bv_live_...").get_tools()
-agent = create_react_agent(ChatOpenAI(model="gpt-4o"), tools)
+agent = create_agent(ChatOpenAI(model="gpt-4o"), tools)
 
 result = agent.invoke({
     "messages": [{"role": "user", "content": "Is Acme Inc registered in Florida?"}]
 })
+print(result["messages"][-1].content)
 ```
 
 Or use the `BIZVERIFY_API_KEY` environment variable:

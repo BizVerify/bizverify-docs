@@ -111,7 +111,7 @@ Coverage for these jurisdictions is being restored. They are not offered at the 
 
 ## Jurisdiction notes
 
-Details for recently added jurisdictions. All of them support search, quick and deep verification. In Norway, Czechia, Finland, Latvia and Slovakia you can type names without accents: "Skoda Auto" finds "Škoda Auto".
+Details for recently added jurisdictions. All of them support search, quick and deep verification. In Norway, Czechia, Finland, Latvia and Slovakia you can type names without accents: "Skoda Auto" finds "Škoda Auto". In Norway, Finland and Latvia, a verification otherwise needs the registered name: a name that differs by a letter is not taken for the same business. Use `POST /v1/search` to list similar names.
 
 ### Norway (`no`)
 
@@ -149,7 +149,7 @@ Covers registered businesses and ones that have been removed from the register. 
 - **Deep fields:** formation date where recorded, business address (`principal_address`) and current officers. `filing_history_summary` carries the removal or reorganisation of a business that has ended.
 - **Not available:** registered agent. Addresses of one-person and family businesses are not returned.
 - **Status:** a removed business reports `dissolved`, or `merged` if it ended by reorganisation. Liquidation or insolvency reports `inactive`, and suspended activity reports `suspended`. A company in legal protection proceedings reports `status: "active"` with `good_standing: false`.
-- **Names:** only the current name is matched.
+- **Names:** only the current name is matched. Request an association or foundation by its full registered name, for example `Biedrība "Example"`: a company of the same name comes first otherwise.
 
 ### Slovakia (`sk`)
 

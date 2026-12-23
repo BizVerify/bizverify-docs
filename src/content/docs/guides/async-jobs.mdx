@@ -17,7 +17,7 @@ Most lookups answer immediately. You will get a `202` in two situations:
 - **Some jurisdictions always answer in the background.** In these jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`), a verification whose result isn't already on record returns `202` with a `job_id`. Repeat lookups of an entity that is already on record are immediate. They are the jurisdictions with `capabilities.alwaysAsync: true` in `GET /v1/jurisdictions` and `GET /v1/config`; read that flag rather than hard-coding the list. See [Coverage](/coverage/#reading-capabilities-from-the-api).
 - **A lookup didn't finish in time.** If a lookup doesn't complete within the request window, it continues as a job instead of failing.
 
-Always branch on the HTTP status or on `status`, never assume a response is synchronous. Credits are charged when the request is accepted and refunded automatically if the job fails (see [Credits & Billing](/guides/billing/#refunds)).
+Always branch on the HTTP status or on `status`, never assume a response is synchronous. Credits are charged when the request is accepted. They are refunded automatically if the job ends without a definite answer; a confirmed no-match is charged (see [Credits & Billing](/guides/billing/#refunds)).
 
 `POST /v1/search` is always synchronous and never returns a `job_id`. See [Search](#search).
 

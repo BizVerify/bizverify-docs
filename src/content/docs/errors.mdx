@@ -80,7 +80,7 @@ These codes answer a `POST /v1/verify` request. A failed [async job](/guides/asy
 
 A refunded error releases the `Idempotency-Key`, so you can use it again, with the same request or a corrected one.
 
-On a failed job, `error_code` can also be `INTERNAL_ERROR`. In rare cases it is `JOB_SUPERSEDED`: a duplicate request that was refunded because the same verification was already running. Its response carried the ID of the running job, so you see the duplicate only in `GET /v1/account/data-export`. `error_code` is `null` for jobs that failed before error codes were recorded. Treat a code you don't know as a general failure.
+On a failed job, `error_code` can also be `INTERNAL_ERROR`. In rare cases it is `JOB_SUPERSEDED`: a duplicate request that was refunded because the same verification was already running. Its response carried the ID of the running job, so the duplicate's own ID appears only in `GET /v1/account/data-export` and, as the `referenceId` of its refund, in `GET /v1/billing`. `error_code` is `null` for jobs that failed before error codes were recorded. Treat a code you don't know as a general failure.
 
 `POST /v1/search` doesn't return `TOO_MANY_MATCHES`, `ABSENCE_UNCONFIRMED` or the `DATA_SOURCE_*` codes. It answers `200` and lists the affected jurisdictions in [`jurisdictions_failed` or `jurisdictions_incomplete`](/guides/async-jobs/#search).
 
