@@ -36,7 +36,7 @@ This release adds seven jurisdictions and stops charging for lookups that can't 
 - The MCP tools accept the new jurisdictions by name, for example "Norway", "Norge", "Czech Republic", "Česko", "Suomi", "Latvija" or "Slovensko". The REST API takes the code.
 
 ### Changed
-- In every jurisdiction, `POST /v1/verify` returns a business only when it has the name you asked for. Case, accents, punctuation, spacing, "&" or "and", a leading "The", and how the legal form is written or whether it is given make no difference. Any other difference does: "Sunrise Properties 12 LLC" no longer returns "Sunrise Properties 13 LLC", and "Smith Consulting" no longer returns "Smyth Consulting".
+- In every jurisdiction, `POST /v1/verify` returns a business only when it has the name you asked for. Case, accents, punctuation, spacing, "&" or "and", "The" at the start or the end, dots in a degree ("PhD" or "Ph.D."), and how the legal form is written or whether it is given make no difference. Any other difference does: "Sunrise Properties 12 LLC" no longer returns "Sunrise Properties 13 LLC", and "Smith Consulting" no longer returns "Smyth Consulting".
 - A legal form in the name is compared with the type of business on record, where the register lists it. "Park Lane LLC" no longer returns "Park Lane Ltd.", a corporation, or an assumed business name "Park Lane".
 - With `entity_type`, `POST /v1/verify` returns only a business of that type. When the name belongs to a business of another type, the response is a refunded `422 ABSENCE_UNCONFIRMED` that names the type.
 - `confidence` in `POST /v1/search` and `POST /v1/checker` is `0.85` or higher only for the name you asked for. Similar names score at most `0.8`, closest first. If you compare `confidence` with your own threshold, use `0.85`.
@@ -61,6 +61,7 @@ This release adds seven jurisdictions and stops charging for lookups that can't 
 - Matching:
   - The active record is returned ahead of inactive or dissolved ones with the same name in `us-fl`, `us-ky`, `us-mo`, `us-nj`, `us-ny` and `us-ri`.
   - New York and Missouri no longer return a company with a similar name when an exact match exists.
+  - In Missouri, a former name returns its previous holder only when no other company has that name now.
   - New Jersey finds companies when the name includes its legal suffix ("Johnson & Johnson Inc").
   - France finds companies when the name includes a legal form that the register keeps separately ("Doctolib SAS").
   - A stored result is reused only for the name as you spelled it, apart from letter case and extra spaces. Different companies can have names that differ only in punctuation.

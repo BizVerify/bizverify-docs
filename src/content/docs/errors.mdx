@@ -174,14 +174,15 @@ Handle both the same way: don't retry immediately, and read `GET /v1/jurisdictio
 `POST /v1/verify` returns a business only when it has the name you asked for. These differences don't matter:
 
 - upper and lower case, accents, punctuation, and whether two words are written together ("Word Smith" and "WordSmith")
-- "&" or "and", and "The" at the start of the name
-- how the legal form is written, or whether you give it: "Acme", "Acme, L.L.C." and "ACME LLC" are the same name
+- "&" or "and", and "The" at the start or the end of the name ("The Acme Company" and "ACME COMPANY THE")
+- dots in a degree: "Jane Roe PhD LLC" and "JANE ROE, PH.D., LLC"
+- how the legal form is written, or whether you give it: "Acme", "Acme, L.L.C." and "ACME LLC" are the same name. Initials before the legal form belong to the name, so "Acme" is not "ACME PA, LLC"
 
 When several businesses fit, the one spelled exactly as you wrote it comes first.
 
 Any other difference makes it another business: a letter, a number, a plural, a symbol such as "+" or "#", or an abbreviated word such as "Intl". "P & A Corporation" is not "Panda Corporation" either. A misspelled name is therefore not found.
 
-A conflicting legal form makes it another business too, such as "Acme Inc" for "ACME LLC". The type of business on record counts as well, where the register lists it: "Acme LLC" is not "ACME", a nonprofit, or "ACME LTD", a corporation. In Finland and Slovakia, a company is also found by its exact former name.
+A conflicting legal form makes it another business too, such as "Acme Inc" for "ACME LLC". The type of business on record counts as well, where the register lists it: "Acme LLC" is not "ACME", a nonprofit, or "ACME LTD", a corporation. In Finland, Missouri and Slovakia, a company is also found by its exact former name, unless another company has that name now.
 
 Some US registers, such as Oregon and Minnesota, also list assumed business names. An assumed name is returned only when no company has that name and the name you send has no legal form such as "LLC" that the assumed name lacks. It shows that somebody trades under the name, not that a company of that name exists.
 
