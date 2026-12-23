@@ -7,6 +7,67 @@ Notable changes to the BizVerify API. For the machine-readable API schema, see t
 
 ---
 
+## 2026-12-23
+
+This release adds seven jurisdictions and stops charging for lookups that can't give a definite answer. Those lookups have their own error codes. No response field was removed or renamed. Check these points in your integration:
+
+- **New `422` codes on `POST /v1/verify`.** `TOO_MANY_MATCHES` and `ABSENCE_UNCONFIRMED` mean that the lookup could not decide whether the business is registered. Both are refunded. Neither means "not found", and retrying the same name gives the same answer. `IDEMPOTENCY_KEY_REUSED` means that an `Idempotency-Key` was sent again with a different request body. See [Verification errors](/errors/#verification-errors).
+- **`good_standing: null` is more common.** It means "not stated", not "not in good standing". Active companies now return `null` on quick checks in Kentucky (`us-ky`) and New York (`us-ny`), and always in Pennsylvania (`us-pa`).
+- **A search without `jurisdiction` costs more.** It covers 28 jurisdictions instead of 21, so it costs up to 56 credits instead of 42. Pass `jurisdiction` when you know it.
+- **`503 DATA_SOURCE_UNAVAILABLE` can come back immediately.** When it carries a `Retry-After` header, wait that long before you retry.
+
+### Added
+- Seven jurisdictions, all with search, quick and deep verification. **28 active jurisdictions total.** Fields, identifiers and status rules for each are in the [jurisdiction notes](/coverage/#jurisdiction-notes).
+  - District of Columbia (`us-dc`): registered agent, business address and formation date where recorded. Companies that have ended are included. Officers are not available.
+  - Pennsylvania (`us-pa`): active registrations, updated monthly. Deep results include the formation date, registered office and officers. `good_standing` is always `null`.
+  - Norway (`no`) and Czechia (`cz`): formation date where recorded, business address and current officers.
+  - Finland (`fi`): formation date where recorded and business address. Officers are not available.
+  - Latvia (`lv`) and Slovakia (`sk`): formation date where recorded, business address and current officers. Companies that have ended are included. In Slovakia, a renamed company is also found by its exact former name, and `entity_name` is its current name.
+- Error code `ABSENCE_UNCONFIRMED` (`422`, refunded). In Norway, Czechia, Pennsylvania and in some cases Finland, the available records leave out some businesses, such as ones that have ended. A name without a close match there returns this code instead of a charged `404 ENTITY_NOT_FOUND`. A `POST /v1/search` that finds nothing there lists the jurisdiction in `jurisdictions_failed`, not charged. See [Unconfirmed absence](/errors/#unconfirmed-absence).
+- Error code `TOO_MANY_MATCHES` (`422`, refunded). Too many businesses match the name to identify one. Retry with the full legal name, including its suffix. A failed asynchronous job carries the message of either code in `error`.
+- `jurisdictions_incomplete` in the `POST /v1/search` response. It lists jurisdictions where more businesses match the name than `results` shows and none of those shown is a close match. These jurisdictions are charged as usual. The MCP `search_entities` tool reports the same in its text.
+- Error code `PAYMENTS_UNAVAILABLE` (`503`) from `POST /v1/billing/purchase` and MCP `purchase_credits` when checkout is temporarily unavailable. You are not charged.
+- Limits on checkout and password attempts. `POST /v1/billing/purchase` and MCP `purchase_credits` share 10 checkout sessions per hour per account. `PUT /v1/account/password` and `DELETE /v1/account` share 5 password attempts per 15 minutes per account. Over a limit you get `429 RATE_LIMIT_EXCEEDED` with `Retry-After`. See [Rate Limits](/guides/rate-limits/#account-limits).
+- The MCP tools accept the new jurisdictions by name, for example "Norway", "Norge", "Czech Republic", "Česko", "Suomi", "Latvija" or "Slovensko". The REST API takes the code.
+
+### Changed
+- `POST /v1/verify` no longer charges for a "not found" when a name matches too many records to review them all and none is a close match. It returns `422 TOO_MANY_MATCHES`. This applies in `gb`, `fr`, `us-al`, `us-ca`, `us-de`, `us-id`, `us-ky`, `us-ma`, `us-mo`, `us-nd`, `us-nj`, `us-ny`, `us-ri` and `us-wi`, and in `cz`, `fi`, `lv`, `sk` and `us-dc`. In Czechia and Finland, `ABSENCE_UNCONFIRMED` is the answer when the matches could all be reviewed. Norway and Pennsylvania always return `ABSENCE_UNCONFIRMED`.
+- Reusing an `Idempotency-Key` on `POST /v1/verify` with a different request body returns `422 IDEMPOTENCY_KEY_REUSED`. It previously returned the first request's result. Retrying the same request works as before, and `409 IDEMPOTENCY_CONFLICT` still means that the first request is running.
+- When lookups in a jurisdiction keep failing, `POST /v1/verify` answers immediately with `503 DATA_SOURCE_UNAVAILABLE` (not charged) instead of timing out or returning a job that fails later. `details.retry_after_seconds` and the `Retry-After` header say how long to wait. Recently verified companies are still answered from the stored result (`cached: true`, charged as usual). `POST /v1/search` lists such a jurisdiction in `jurisdictions_failed`, not charged.
+- `POST /v1/search` without `jurisdiction` covers the seven new jurisdictions, which adds up to 14 credits per search. `GET /v1/config` and `GET /v1/jurisdictions` list them, and Finland is no longer listed as coming soon.
+- Quick checks in Kentucky and New York return `good_standing: null` for active companies, because these registries record standing separately from status. Companies that are no longer active return `false`. A deep check in Kentucky returns the recorded standing.
+- When several records have the same name, `POST /v1/verify` and `POST /v1/search` put the requested `entity_type` first, then the active record.
+- An identical `POST /v1/search` within 10 minutes may return the same results as the previous one. It is charged as usual. Empty results are never reused.
+- `POST /v1/verify` returns `202` and a `job_id` when an official data source is briefly at capacity. These lookups previously failed. If the job can't complete, it fails and is refunded.
+- Several jurisdictions answer faster, and asynchronous verifications that find no match finish sooner.
+- `capabilities.availableFields` no longer lists `status` for New Jersey (`us-nj`). The registry does not publish it, so `status` is `unknown` there.
+- MCP `purchase_credits` requires a verified email address (`EMAIL_NOT_VERIFIED`), like `POST /v1/billing/purchase`.
+- MCP clients connected through OAuth can make 60 requests per minute (previously 20).
+- The free credits are added when you verify your email for the first time, once per mailbox, and appear in your transaction history.
+- When a credit purchase is refunded or disputed, the matching unused credits are removed from your balance. Credits held during a dispute are returned if it closes without a chargeback. Both appear as `adjustment` in `GET /v1/billing`.
+- The free checker (`POST /v1/checker`) returns `503 DATA_SOURCE_UNAVAILABLE`, `504 DATA_SOURCE_TIMEOUT` or `422 TOO_MANY_MATCHES` when a check could not be completed. A `200` with an empty list now always means that the check completed without a match.
+- `GET /health` also returns `503` (`degraded`) when the service can't accept new work.
+
+### Fixed
+- Matching:
+  - The active record is returned ahead of inactive or dissolved ones with the same name in `us-fl`, `us-ky`, `us-mo`, `us-nj`, `us-ny` and `us-ri`.
+  - New York and Missouri no longer return a company with a similar name when an exact match exists.
+  - New Jersey finds companies when the name includes its legal suffix ("Johnson & Johnson Inc").
+  - Names with characters such as "&" are matched and returned correctly in Delaware, Florida and Missouri.
+- Status and good standing:
+  - Quick checks in Texas (`us-tx`) and Massachusetts (`us-ma`) return the recorded `status` and `good_standing` instead of `status: "unknown"`. A Texas business without a detailed state record still returns `unknown`.
+  - Texas companies whose registration has ended are reported as `inactive`, and California companies recorded as "Inactive" are no longer returned as `active`.
+  - Kentucky returns `good_standing: false` for every inactive or dissolved company.
+  - A quick verify in Kentucky or New York no longer clears the `good_standing` that a deep verify determined, as shown by `GET /v1/entity/:id`.
+- Entity types and addresses:
+  - `entity_type` is recognized for more registry wordings, such as "Kentucky Limited Liability Company" and "Domestic Not-for-Profit Corporation". Search results in Oregon carry the right `entity_type`, and Rhode Island results carry one when the name shows it. These were `other` before.
+  - Minnesota deep checks return the principal and registered agent addresses of foreign limited partnerships.
+  - Kentucky addresses with a nine-digit ZIP code are returned as structured addresses.
+- A deep check of a Texas business that has no detailed state record returns `503 DATA_SOURCE_UNAVAILABLE` (refunded) with a message that says so. Use a quick check instead; a retry gives the same answer.
+- One account submitting many verifications at once no longer delays other accounts' asynchronous verifications.
+- An asynchronous verification that can't start within 30 minutes fails and is refunded, instead of staying `pending`.
+- After checkout, Stripe returns you to the BizVerify website.
+
 ## 2026-10-29
 
 This release contains several **breaking changes**, each marked below: the webhook signature format, the two-step email change on `PATCH /v1/account`, API-key-only key creation and email change, narrower default OAuth scopes, asynchronous verification in four jurisdictions, and the removal of undocumented legacy sign-up endpoints. The official Node, Python and Go SDKs (0.3.0) are updated to match.
