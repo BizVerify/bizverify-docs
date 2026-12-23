@@ -66,7 +66,7 @@ This release adds seven jurisdictions and stops charging for lookups that can't 
   - A name that is only reserved or registered, without a business behind it, is no longer returned as a company. This affected Alabama, Connecticut and Oregon.
   - New Jersey finds companies when the name includes its legal suffix ("Johnson & Johnson Inc").
   - France finds companies when the name includes a legal form that the register keeps separately ("Doctolib SAS").
-  - A stored result is reused only for the name as you spelled it, apart from letter case and extra spaces. Different companies can have names that differ only in punctuation.
+  - A stored result is reused only for the name as you spelled it, apart from letter case and extra spaces. Different companies can have names that differ only in punctuation. A result for a request with `entity_type`, or with a legal form that the registered name leaves out, doesn't answer a request for the name alone.
   - Names with characters such as "&" are matched and returned correctly in Delaware, Florida and Missouri.
 - Deep checks of Kentucky companies with a long record complete. They could end in `504 DATA_SOURCE_TIMEOUT` or a failed job.
 - Status and good standing:
