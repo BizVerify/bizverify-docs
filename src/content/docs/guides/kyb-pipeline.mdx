@@ -148,7 +148,7 @@ For portfolio screening or re-verification, drive the same two stages over a lis
 
 ## Store the `jurisdiction_id`
 
-Persist the `jurisdiction_id` from each deep result. It is the stable registry key, so you can re-check the same entity later without a fuzzy name match, and [fetch the cached record](/sdks/node) for free between verifications:
+Persist the `jurisdiction_id` from each deep result. It is the stable registry key, so you can re-check the same entity later without matching names, and [fetch the cached record](/sdks/node) for free between verifications:
 
 ```ts
 const entity = await biz.entities.get(storedEntityId);

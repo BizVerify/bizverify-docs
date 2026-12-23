@@ -125,7 +125,7 @@ The `X-Credits-Remaining` header on subsequent requests will reflect the refunde
 
 ### A confirmed no-match is billed
 
-Not finding the business is a result, not a failure. When a verification completes and establishes that the name isn't registered in that jurisdiction, the call returns `404 ENTITY_NOT_FOUND` and **is charged** at the normal rate — the lookup ran against the current official record and answered your question.
+Not finding the business is a result, not a failure. When a verification completes and establishes that the name isn't registered in that jurisdiction, the call returns `404 ENTITY_NOT_FOUND` and **is charged** at the normal rate — the lookup ran against the current official record and answered your question. This includes a misspelled name: see [Name matching](/errors/#name-matching) for what counts as the same name.
 
 Refunds are for calls that couldn't produce an answer at all:
 

@@ -70,9 +70,9 @@ Even the quick check upgrades a lead: a messy input becomes the canonical regist
 
 ## Resolve fuzzy names with search
 
-When the input is partial or ambiguous, search returns ranked candidates with a `confidence` score between 0 and 1. Each candidate has `entity_name`, `jurisdiction`, `entity_type`, `status`, `jurisdiction_id` and `confidence`. Pick the best match, then verify it by its registered name. A name that matches up to its legal form scores `0.95`; a namesake with a different legal form ("Summit Corp" against "SUMMIT LLC") scores at most `0.8`, and verify does not accept it as a match.
+When the input is partial or ambiguous, search returns ranked candidates with a `confidence` score between 0 and 1. Each candidate has `entity_name`, `jurisdiction`, `entity_type`, `status`, `jurisdiction_id` and `confidence`. Pick the best match, then verify it by its registered name. A score of `0.85` or more means that the candidate has the [name you asked for](/errors/#name-matching). Similar names and namesakes with a different legal form ("Summit Corp" against "SUMMIT LLC") score at most `0.8`, closest first, and verify does not accept them as a match.
 
-If `jurisdictions_incomplete` in the response isn't empty, more businesses match than are listed and none of those listed is a close match. Search again with a more complete name instead of taking the first result.
+If `jurisdictions_incomplete` in the response isn't empty, more businesses match than are listed and none of those listed has the name you asked for. Search again with a more complete name instead of taking the first result.
 
 <Tabs>
   <TabItem label="Node.js">
@@ -80,7 +80,7 @@ If `jurisdictions_incomplete` in the response isn't empty, more businesses match
 const page = await biz.search.find({ entity_name: 'acme', jurisdiction: 'us-ct', limit: 5 });
 const best = page.results[0];   // highest confidence
 
-if (best && best.confidence > 0.9) {
+if (best && best.confidence >= 0.85) {
   // Verify the chosen candidate by its registered name to get the full result.
   const enriched = await biz.verification.verify({
     entity_name: best.entity_name,
@@ -94,7 +94,7 @@ if (best && best.confidence > 0.9) {
 response = biz.search.find("acme", jurisdiction="us-ct", limit=5)
 best = response.results[0] if response.results else None   # highest confidence
 
-if best and best.confidence > 0.9:
+if best and best.confidence >= 0.85:
     # Verify the chosen candidate by its registered name to get the full result.
     enriched = biz.verification.verify(best.entity_name, best.jurisdiction)
 ```

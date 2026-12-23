@@ -69,9 +69,9 @@ These codes answer a `POST /v1/verify` request. A failed [async job](/guides/asy
 
 | Code | HTTP | Description | Charged? | Retry? |
 |------|------|-------------|----------|--------|
-| `ENTITY_NOT_FOUND` | 404 | The lookup completed and the business isn't on record in that jurisdiction | Yes, [a confirmed no-match is a result](/guides/billing/#a-confirmed-no-match-is-billed) | No. Check the name or the jurisdiction |
+| `ENTITY_NOT_FOUND` | 404 | The lookup completed and the business isn't on record in that jurisdiction | Yes, [a confirmed no-match is a result](/guides/billing/#a-confirmed-no-match-is-billed) | No. Check the [name](#name-matching) or the jurisdiction |
 | `TOO_MANY_MATCHES` | 422 | Too many businesses match the name to identify one with confidence | No, refunded | Not with the same name. Use the full legal name, including its suffix |
-| `ABSENCE_UNCONFIRMED` | 422 | No close match, but the available records can't prove that the business doesn't exist. See [Unconfirmed absence](#unconfirmed-absence) | No, refunded | Not with the same name. Check the exact legal name, or list similar names with `POST /v1/search` |
+| `ABSENCE_UNCONFIRMED` | 422 | No match, but the available records can't prove that the business doesn't exist. See [Unconfirmed absence](#unconfirmed-absence) | No, refunded | Not with the same name. Check the exact legal name, or list similar names with `POST /v1/search` |
 | `RECORD_DETAILS_UNAVAILABLE` | 422 | The business has no detailed record, so a deep verification can't be completed. See [Record details unavailable](#record-details-unavailable) | No, refunded | Not at the deep level. Request a quick verification |
 | `DATA_SOURCE_UNAVAILABLE` | 503 | The official data source is temporarily unavailable | No, refunded | Yes, after `Retry-After` when the response has one. See [Data source unavailable](#data-source-unavailable) |
 | `DATA_SOURCE_TIMEOUT` | 504 | The official data source did not respond in time | No, refunded | Yes, later |
@@ -169,17 +169,49 @@ An active jurisdiction can also be [temporarily unavailable](/coverage/#availabi
 
 Handle both the same way: don't retry immediately, and read `GET /v1/jurisdictions` (`active`) to see what is available.
 
+### Name matching
+
+`POST /v1/verify` returns a business only when it has the name you asked for. These differences don't matter:
+
+- upper and lower case, accents, punctuation and spacing
+- "&" or "and", and "The" at the start of the name
+- how the legal form is written, or whether you give it: "Acme", "Acme, L.L.C." and "ACME LLC" are the same name
+
+Any other difference makes it another business: a letter, a number, a plural, or an abbreviated word such as "Intl". So does a conflicting legal form, such as "Acme Inc" for "ACME LLC". A misspelled name is therefore not found. In Finland and Slovakia, a company is also found by its exact former name.
+
+When the lookup found a similar name, the response includes the closest one, in `message` and in `details.best_match`. If that is the business you mean, verify it by that name:
+
+```json
+{
+  "error": {
+    "code": "ENTITY_NOT_FOUND",
+    "message": "No matching entity found. The closest registered name found is \"HARBOR LANE TRADING LLC\".",
+    "details": {
+      "entity_name": "Harbour Lane Trading LLC",
+      "jurisdiction": "us-co",
+      "best_match": "HARBOR LANE TRADING LLC",
+      "confidence": 0.74
+    },
+    "suggestion": "If the closest name is the business you mean, verify it by that name. Otherwise check the legal name as registered, or use POST /v1/search to list similar names."
+  }
+}
+```
+
+`ABSENCE_UNCONFIRMED` and `TOO_MANY_MATCHES` include the closest name in the same way. A failed job has it in its `error` text. Without `details.best_match`, no similar name was found. Don't switch to the closest name automatically: it can be a different company.
+
 ### Unconfirmed absence
 
-In some jurisdictions the available records don't cover every business. They may leave out companies that have ended, very new ones, or some kinds of business. When a name has no close match there, "not found" would claim too much, so the response is `422 ABSENCE_UNCONFIRMED` and the credits are refunded.
+In some jurisdictions the available records don't cover every business. They may leave out companies that have ended, very new ones, or some kinds of business. When no business has that name there, "not found" would claim too much, so the response is `422 ABSENCE_UNCONFIRMED` and the credits are refunded.
 
 ```json
 {
   "error": {
     "code": "ABSENCE_UNCONFIRMED",
-    "message": "No current registration matches this name, but that does not prove the business never existed: ended or uncovered registrations may be missing from the available records.",
+    "message": "No current registration matches this name, but that does not prove the business never existed: ended or uncovered registrations may be missing from the available records. The closest registered name found is \"NORDLYS HANDEL AS\".",
     "details": {
-      "jurisdiction": "no"
+      "jurisdiction": "no",
+      "best_match": "NORDLYS HANDEL AS",
+      "confidence": 0.7
     },
     "suggestion": "Check the exact legal name, or use POST /v1/search to list similar names. Retrying the same name will not change the result."
   }
@@ -188,8 +220,8 @@ In some jurisdictions the available records don't cover every business. They may
 
 It can occur in these jurisdictions:
 
-- **Norway (`no`) and Pennsylvania (`us-pa`):** for every name without a close match.
-- **Czechia (`cz`):** for every name without a close match, unless too many businesses match to review them all. That returns `TOO_MANY_MATCHES`.
+- **Norway (`no`) and Pennsylvania (`us-pa`):** for every name without a match.
+- **Czechia (`cz`):** for every name without a match, unless too many businesses match to review them all. That returns `TOO_MANY_MATCHES`.
 - **Finland (`fi`):** when the request doesn't show that you mean a company. If you send `entity_type`, any value other than `llc`, `corporation`, `lp`, `llp` or `general_partnership` can return it. Without `entity_type`, a name without a company form such as "Oy", "Oyj" or "Ky" can return it.
 
 Show it to your users as "could not be confirmed", not as "not registered". A search in these jurisdictions that finds nothing lists the jurisdiction in `jurisdictions_failed` and doesn't charge for it.
@@ -217,7 +249,11 @@ Deep verification needs a detailed record of the business. Some businesses in Te
 {
   "error": {
     "code": "TOO_MANY_MATCHES",
-    "message": "Too many businesses match this name to identify one with confidence. Try again with the full legal name as registered, including its suffix (LLC, Inc., Corp.)."
+    "message": "Too many businesses match this name to identify one with confidence. The closest registered name found is \"SUMMIT HOLDINGS II LLC\". Try again with the full legal name as registered, including its legal form.",
+    "details": {
+      "best_match": "SUMMIT HOLDINGS II LLC",
+      "confidence": 0.72
+    }
   }
 }
 ```

@@ -167,7 +167,7 @@ If the job fails, the helper raises `JobFailedError`. From SDK version 0.4.0, it
 
 Any jurisdiction that doesn't answer in time (or at all) is listed in `jurisdictions_failed` alongside the results that did arrive, and you are **not charged** for it. Only jurisdictions that answered count toward `credits_charged` (2 credits each). Treat results from a response with a non-empty `jurisdictions_failed` as partial and retry for the missing jurisdictions if you need them. In Norway, Czechia, Finland and Pennsylvania, a jurisdiction is also listed there when it has no similar name but [can't confirm that the business doesn't exist](/errors/#unconfirmed-absence). Retrying the same name doesn't change that.
 
-`jurisdictions_incomplete` lists jurisdictions that answered, but where more businesses match the name than `results` shows and none of those shown is a close match. They are charged as usual. Search again with a more complete name to narrow the list.
+`jurisdictions_incomplete` lists jurisdictions that answered, but where more businesses match the name than `results` shows and none of those shown has the name you asked for. They are charged as usual. Search again with a more complete name to narrow the list.
 
 ```json
 {
@@ -178,7 +178,7 @@ Any jurisdiction that doesn't answer in time (or at all) is listed in `jurisdict
       "entity_type": "llc",
       "status": "active",
       "jurisdiction_id": "L15000012345",
-      "confidence": 0.99
+      "confidence": 1
     }
   ],
   "total": 1,
