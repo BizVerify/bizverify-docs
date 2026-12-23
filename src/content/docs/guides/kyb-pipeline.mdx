@@ -9,7 +9,7 @@ A KYB (Know-Your-Business) pipeline answers two questions about a counterparty: 
 
 ## The two-stage pattern
 
-1. **Gate** with a quick check (1 credit, available in every active jurisdiction). Confirm the entity exists, is active, and is in good standing before you spend anything else.
+1. **Gate** with a quick check (1 credit, available in every active jurisdiction). Confirm the entity exists, is active, and is not reported as out of good standing before you spend anything else.
 2. **Enrich** with deep verification (15 credits, a subset of jurisdictions) only for entities that pass the gate and need the full record — registered agent, officers, principal address.
 
 Running the cheap check first keeps cost proportional to how far each counterparty gets in your funnel.
@@ -19,21 +19,33 @@ Running the cheap check first keeps cost proportional to how far each counterpar
 <Tabs>
   <TabItem label="Node.js">
 ```ts
-import BizVerify, { NotFoundError } from '@bizverify/sdk';
+import { BizVerify, BizVerifyError, NotFoundError } from '@bizverify/sdk';
 
 const biz = new BizVerify({ apiKey: 'bv_live_...' });
 
 try {
-  const result = await biz.verification.verify({
+  const result = await biz.verification.verifyAndWait({
     entity_name: 'Acme Holdings, Inc.',
-    jurisdiction: 'us-de',
+    jurisdiction: 'us-ct',
   });
 
   // result.data is the quick result: exists, status, good_standing, ...
-  const live = result.data.status === 'active' && result.data.good_standing === true;
+  const status = result.data?.status;
+  const standing = result.data?.good_standing;
+
+  if (status === 'active' && standing !== false) {
+    // Pass. If standing is null, record that the registry check didn't state it.
+  } else {
+    // Review or reject: see the table below.
+  }
 } catch (err) {
   if (err instanceof NotFoundError) {
     // No matching entity on the register — reject or route to manual review.
+  } else if (
+    err instanceof BizVerifyError &&
+    (err.code === 'ABSENCE_UNCONFIRMED' || err.code === 'TOO_MANY_MATCHES')
+  ) {
+    // No definite answer (refunded). Not a "not found": ask for the exact legal name or review.
   } else {
     throw err;
   }
@@ -42,22 +54,32 @@ try {
   </TabItem>
   <TabItem label="Python">
 ```python
-from bizverify import BizVerify, NotFoundError
+from bizverify import BizVerify, BizVerifyError, NotFoundError
 
 biz = BizVerify(api_key="bv_live_...")
 
 try:
-    result = biz.verification.verify("Acme Holdings, Inc.", "us-de")
+    result = biz.verification.verify_and_wait("Acme Holdings, Inc.", "us-ct")
 except NotFoundError:
     ...  # No matching entity on the register — reject or route to manual review.
+except BizVerifyError as err:
+    if err.code not in ("ABSENCE_UNCONFIRMED", "TOO_MANY_MATCHES"):
+        raise
+    ...  # No definite answer (refunded). Not a "not found": ask for the exact legal name or review.
 else:
     # result.data is the quick result: exists, status, good_standing, ...
-    live = result.data["status"] == "active" and result.data["good_standing"] is True
+    status = result.data["status"]
+    standing = result.data["good_standing"]
+
+    if status == "active" and standing is not False:
+        ...  # Pass. If standing is None, record that the registry check didn't state it.
+    else:
+        ...  # Review or reject: see the table below.
 ```
   </TabItem>
 </Tabs>
 
-A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer), which the SDKs raise as `NotFoundError`. Some jurisdictions answer in the background (`202` with a `job_id`); use `verifyAndWait` / `verify_and_wait` for those, as in stage 2. That is enough to auto-approve a clean counterparty or drop a questionable one into review — the hot-path decision most onboarding flows actually need.
+A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer), which the SDKs raise as `NotFoundError`. When the lookup can't give a definite answer, it fails with `422` and is refunded; see [Verification errors](/errors/#verification-errors). Some lookups continue in the background (`202` with a `job_id`). `verifyAndWait` / `verify_and_wait` covers both cases; if such a job ends without a result, it raises `JobFailedError`. That is enough to auto-approve a clean counterparty or drop a questionable one into review — the hot-path decision most onboarding flows actually need.
 
 ## Stage 2 — Enrich with deep verification
 
@@ -67,32 +89,32 @@ For entities that pass the gate and need the full record, request deep verificat
   <TabItem label="Node.js">
 ```ts
 const job = await biz.verification.verifyAndWait(
-  { entity_name: 'Acme Holdings, Inc.', jurisdiction: 'us-de', verification_level: 'deep' },
+  { entity_name: 'Acme Holdings, Inc.', jurisdiction: 'us-ct', verification_level: 'deep' },
   { timeoutMs: 120_000 },
 );
 
 const record = job.data;
-record.registered_agent;   // { name, address }
-record.officers;           // [{ name, title, address }]
-record.principal_address;
-record.formation_date;
-record.jurisdiction_id;    // registry identifier — store this
+record?.registered_agent;   // { name, address }
+record?.officers;           // [{ name, title, address }]
+record?.principal_address;
+record?.formation_date;
+record?.jurisdiction_id;    // registry identifier — store this
 ```
   </TabItem>
   <TabItem label="Python">
 ```python
 job = biz.verification.verify_and_wait(
-    "Acme Holdings, Inc.", "us-de",
+    "Acme Holdings, Inc.", "us-ct",
     verification_level="deep",
     timeout=120.0,
 )
 
 record = job.data
-record.registered_agent    # { name, address }
-record.officers            # [{ name, title, address }]
-record.principal_address
-record.formation_date
-record.jurisdiction_id      # registry identifier — store this
+record["registered_agent"]   # { name, address }
+record["officers"]           # [{ name, title, address }]
+record["principal_address"]
+record["formation_date"]
+record["jurisdiction_id"]    # registry identifier — store this
 ```
   </TabItem>
 </Tabs>
@@ -103,19 +125,23 @@ Deep verification returns everything from the quick check plus `entity_type`, `f
 
 `status` is the entity's lifecycle state; `good_standing` is a separate compliance signal. Read both — in some jurisdictions an entity is `active` but not in good standing (for example, delinquent on an annual report), and that combination is exactly what a KYB gate should catch.
 
+`good_standing: null` means "not stated": the registry doesn't record standing, or the check doesn't include it. Don't treat it as `false`, or you will turn away healthy companies in every jurisdiction that doesn't publish standing. Test for `false` explicitly.
+
 | `status` | `good_standing` | KYB decision |
 |---|---|---|
 | `active` | `true` | Pass — real and current |
 | `active` | `false` | Review — exists but has a compliance gap (e.g. delinquent filing) |
-| `active` | `null` | Review — the registry doesn't record standing (for example active companies in France, or a blank standing field) |
-| `dissolved` / `revoked` / `withdrawn` | `false` | Fail — no longer a live counterparty |
+| `active` | `null` | Pass on status — standing isn't stated (for example in France or Pennsylvania, or on a quick check in Kentucky or New York). If your policy requires proof of standing, ask for a certificate |
+| `unknown` | `null` | Registered, status not stated (always the case in Delaware and New Jersey) — confirm the status another way if your policy needs it |
+| `dissolved` / `revoked` / `withdrawn` / `merged` | `false` | Fail — no longer a live counterparty |
+| `inactive` / `suspended` | `false` | Fail or review — on record but not operating normally (e.g. in liquidation) |
 | `inactive` | `null` | Not a live entity (e.g. a name-only record) — treat as no match |
 
 The exact status vocabulary varies by jurisdiction; the normalized `status` and `good_standing` fields are consistent across all of them, so one branch of logic works everywhere.
 
 ## Run it in batch
 
-For portfolio screening or re-verification, drive the same two stages over a list. Deep verifications are asynchronous — use [webhooks](/webhooks) to receive results instead of blocking, or [async jobs](/guides/async-jobs) to submit and poll. Failed jobs refund their credits automatically, so a transient registry issue never costs you.
+For portfolio screening or re-verification, drive the same two stages over a list. Deep verifications are asynchronous — use [webhooks](/webhooks) to receive results instead of blocking, or [async jobs](/guides/async-jobs) to submit and poll. A job that ends without a definite answer is refunded automatically, so a transient registry issue never costs you.
 
 ## Store the `jurisdiction_id`
 

@@ -5,7 +5,7 @@ description: Enrich CRM leads and signups with the official business record — 
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-A raw lead is usually just a typed company name. Lead enrichment turns that string into a verified business: confirmation the company is a real, active entity, its canonical registered name, and the structured record behind it. BizVerify does this from the current registry, so an enriched lead reflects the company's real status — not a data broker's stale copy.
+A raw lead is usually just a typed company name. Lead enrichment turns that string into a verified business: confirmation the company is a real, active entity, its canonical registered name, and the structured record behind it. BizVerify does this from official registry records, so an enriched lead carries the status the registry states.
 
 ## Two enrichment paths
 
@@ -19,49 +19,65 @@ When a user types their company name into a signup form, verify it inline and st
 <Tabs>
   <TabItem label="Node.js">
 ```ts
-import BizVerify from '@bizverify/sdk';
+import { BizVerify, NotFoundError } from '@bizverify/sdk';
 
 const biz = new BizVerify({ apiKey: 'bv_live_...' });
 
-const result = await biz.verification.verify({
-  entity_name: 'acme holdings',
-  jurisdiction: 'us-de',
-});
-
-// A business that isn't on record throws NotFoundError (404 ENTITY_NOT_FOUND, billed).
-const { entity_name, status, good_standing } = result.data;
-lead.companyName = entity_name;      // canonical registered form
-lead.status = status;                // active / dissolved / ...
-lead.verified = good_standing === true;
+try {
+  const { data } = await biz.verification.verify({
+    entity_name: 'acme holdings',
+    jurisdiction: 'us-ct',
+  });
+  if (data) {
+    lead.companyName = data.entity_name;       // canonical registered form
+    lead.status = data.status;                 // active / dissolved / ... / unknown
+    lead.goodStanding = data.good_standing;    // true, false, or null for "not stated"
+    lead.verified = data.status === 'active' && data.good_standing !== false;
+  }
+} catch (err) {
+  // Not on record (404 ENTITY_NOT_FOUND, billed).
+  if (err instanceof NotFoundError) lead.verified = false;
+  // Anything else, including 422 ABSENCE_UNCONFIRMED, is not a "no": leave the lead unverified.
+  else lead.verified = null;
+}
 ```
   </TabItem>
   <TabItem label="Python">
 ```python
-from bizverify import BizVerify
+from bizverify import BizVerify, BizVerifyError, NotFoundError
 
 biz = BizVerify(api_key="bv_live_...")
 
-result = biz.verification.verify("acme holdings", "us-de")
-
-# A business that isn't on record raises NotFoundError (404 ENTITY_NOT_FOUND, billed).
-data = result.data
-lead.company_name = data["entity_name"]   # canonical registered form
-lead.status = data["status"]              # active / dissolved / ...
-lead.verified = data["good_standing"] is True
+try:
+    data = biz.verification.verify("acme holdings", "us-ct").data
+except NotFoundError:
+    lead.verified = False  # Not on record (404 ENTITY_NOT_FOUND, billed).
+except BizVerifyError:
+    lead.verified = None   # Not a "no", including 422 ABSENCE_UNCONFIRMED: leave it unverified.
+else:
+    if data:
+        lead.company_name = data["entity_name"]     # canonical registered form
+        lead.status = data["status"]                # active / dissolved / ... / unknown
+        lead.good_standing = data["good_standing"]  # True, False, or None for "not stated"
+        lead.verified = data["status"] == "active" and data["good_standing"] is not False
 ```
   </TabItem>
 </Tabs>
 
-Even the quick check upgrades a lead: a messy input becomes the canonical registered name, plus a real/active signal you can score on.
+Even the quick check upgrades a lead: a messy input becomes the canonical registered name, plus a real/active signal you can score on. Store `good_standing` as it comes: `null` means that the check doesn't state it, and only `false` should lower a score. In [Delaware and New Jersey](/coverage/#reading-status-and-good_standing) `status` is `unknown`, so a match there confirms the registration but not that the company is active.
+
+`data` is missing when the lookup continues in the background (`202` with a `job_id`). Use `verifyAndWait` / `verify_and_wait`, or a [webhook](/webhooks), to receive those results.
 
 ## Resolve fuzzy names with search
 
 When the input is partial or ambiguous, search returns ranked candidates with a `confidence` score between 0 and 1. Each candidate has `entity_name`, `jurisdiction`, `entity_type`, `status`, `jurisdiction_id` and `confidence`. Pick the best match, then verify it by its registered name. A name that matches up to its legal form scores `0.95`; a namesake with a different legal form ("Summit Corp" against "SUMMIT LLC") scores at most `0.8`, and verify does not accept it as a match.
 
+If `jurisdictions_incomplete` in the response isn't empty, more businesses match than are listed and none of those listed is a close match. Search again with a more complete name instead of taking the first result.
+
 <Tabs>
   <TabItem label="Node.js">
 ```ts
-const page = await biz.search.find({ entity_name: 'acme', jurisdiction: 'us-de', limit: 5 });
+const page = await biz.search.find({ entity_name: 'acme', jurisdiction: 'us-ct', limit: 5 });
 const best = page.results[0];   // highest confidence
 
 if (best && best.confidence > 0.9) {
@@ -75,8 +91,8 @@ if (best && best.confidence > 0.9) {
   </TabItem>
   <TabItem label="Python">
 ```python
-response = biz.search.find("acme", jurisdiction="us-de", limit=5)
-best = response.results[0]   # highest confidence
+response = biz.search.find("acme", jurisdiction="us-ct", limit=5)
+best = response.results[0] if response.results else None   # highest confidence
 
 if best and best.confidence > 0.9:
     # Verify the chosen candidate by its registered name to get the full result.
@@ -94,14 +110,14 @@ const job = await biz.verification.verifyAndWait(
   { entity_name: account.name, jurisdiction: account.jurisdiction, verification_level: 'deep' },
   { timeoutMs: 120_000 },
 );
-account.entityType = job.data.entity_type;
-account.foundedOn = job.data.formation_date;
-account.registryId = job.data.jurisdiction_id;
+account.entityType = job.data?.entity_type;
+account.foundedOn = job.data?.formation_date;
+account.registryId = job.data?.jurisdiction_id;
 ```
 
 ## Dedupe on the `jurisdiction_id`
 
-Two leads with slightly different spellings of the same company resolve to the same `jurisdiction_id`. Use it as the dedupe key so "Acme Holdings, Inc." and "acme holdings inc" collapse into one account.
+Two leads with slightly different spellings of the same company resolve to the same `jurisdiction_id`. Use it together with the jurisdiction code as the dedupe key, so "Acme Holdings, Inc." and "acme holdings inc" collapse into one account.
 
 ## Related
 

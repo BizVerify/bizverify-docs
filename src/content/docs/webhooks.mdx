@@ -57,7 +57,7 @@ Sent when a verification job finishes successfully.
 ```json
 {
   "event": "verification.completed",
-  "job_id": "job_abc123",
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
   "jurisdiction": "us-fl",
   "entity_name": "Acme Corporation",
   "status": "completed",
@@ -84,7 +84,7 @@ Sent when a verification job ends without a result: after all retry attempts, or
 ```json
 {
   "event": "verification.failed",
-  "job_id": "job_abc123",
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
   "jurisdiction": "us-fl",
   "entity_name": "Acme Corporation",
   "status": "failed",
@@ -111,7 +111,7 @@ The payload is the same in both cases, and the event is sent at most once per jo
 ```json
 {
   "event": "verification.refunded",
-  "job_id": "job_abc123",
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
   "jurisdiction": "us-fl",
   "entity_name": "Acme Corporation",
   "status": "refunded",

@@ -15,7 +15,7 @@ curl -X POST https://api.bizverify.co/v1/auth/request-access \
   -d '{"email": "you@company.com", "accept_terms": true}'
 ```
 
-A 6-digit verification code is sent to your email (valid for 15 minutes). If the email is new, an account is created with 50 free credits.
+A 6-digit verification code is sent to your email (valid for 15 minutes). If the email is new, an account is created. Your 50 free credits are added when you verify the code in the next step.
 
 ### 2. Verify and get your key
 
@@ -73,7 +73,7 @@ The `api_keys` array in the response shows each key's `id`, `label`, `prefix` (f
 ### Revoke a key
 
 ```bash
-curl -X DELETE https://api.bizverify.co/v1/account/keys/key_xyz \
+curl -X DELETE https://api.bizverify.co/v1/account/keys/7d9e4a52-1c3b-4f86-8a20-5b6c7d8e9f01 \
   -H "X-API-Key: bv_live_abc123..."
 ```
 
@@ -112,6 +112,10 @@ Changing the account email is a two-step process, so an account can never be poi
    On success the new address becomes `email`, is marked verified, and `pending_email` returns to `null`. The previous address receives a notice that the change completed, and every other outstanding verification code for the account stops working.
 
 Requesting another change replaces the pending address. A code sent to an address the account no longer has is refused with `INVALID_VERIFICATION_CODE`. Email changes are limited per account and per network (`429 RATE_LIMIT_EXCEEDED` with `Retry-After`). Errors you may see: `400 VALIDATION_ERROR` if the new address equals the current one or no change is pending, `400 INVALID_VERIFICATION_CODE` / `VERIFICATION_CODE_EXPIRED` for a bad or expired code, `409 EMAIL_ALREADY_EXISTS` if another account already uses the address, and `429 RATE_LIMIT_EXCEEDED` if too many codes were requested. See [Error Codes](/errors/).
+
+### Password attempts
+
+`PUT /v1/account/password` and `DELETE /v1/account` check your password when the account has one. Together they accept 5 attempts per 15 minutes per account, then return `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
 
 ### Webhook signing secret
 

@@ -5,7 +5,7 @@ description: Use BizVerify as the registry-sourced input to an AML / KYC workflo
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Anti-money-laundering and customer due-diligence workflows start from the same foundation: **is this a real, active legal entity, and who is on its official record?** BizVerify supplies that foundation straight from the current registry record — the entity's status and, where a jurisdiction publishes them, its officers and registered agent.
+Anti-money-laundering and customer due-diligence workflows start from the same foundation: **is this a real, active legal entity, and who is on its official record?** BizVerify supplies that foundation from the official registry record — the entity's status and, where a jurisdiction publishes them, its officers and registered agent.
 
 ## What BizVerify provides — and what it doesn't
 
@@ -18,16 +18,17 @@ It is **not** a sanctions or PEP screen, and the officer list is the registry's 
 <Tabs>
   <TabItem label="Node.js">
 ```ts
-import BizVerify from '@bizverify/sdk';
+import { BizVerify } from '@bizverify/sdk';
 
 const biz = new BizVerify({ apiKey: 'bv_live_...' });
 
-const result = await biz.verification.verify({
+const result = await biz.verification.verifyAndWait({
   entity_name: 'Acme Trading Ltd',
   jurisdiction: 'gb',
 });
 
-const eligible = result.data.status === 'active' && result.data.good_standing === true;
+// good_standing is null when the registry doesn't state it: only false is a negative.
+const eligible = result.data?.status === 'active' && result.data.good_standing !== false;
 ```
   </TabItem>
   <TabItem label="Python">
@@ -36,16 +37,17 @@ from bizverify import BizVerify
 
 biz = BizVerify(api_key="bv_live_...")
 
-result = biz.verification.verify("Acme Trading Ltd", "gb")
+result = biz.verification.verify_and_wait("Acme Trading Ltd", "gb")
 
-eligible = result.data["status"] == "active" and result.data["good_standing"] is True
+# good_standing is None when the registry doesn't state it: only False is a negative.
+eligible = result.data["status"] == "active" and result.data["good_standing"] is not False
 ```
   </TabItem>
 </Tabs>
 
-If the business isn't on record at all, `verify` fails with `404 ENTITY_NOT_FOUND` (raised as `NotFoundError` by the SDKs), so treat that as a no-match too. Some jurisdictions answer in the background (`202` with a `job_id`); use `verifyAndWait` / `verify_and_wait` there.
+If the business isn't on record at all, `verify` fails with `404 ENTITY_NOT_FOUND` (raised as `NotFoundError` by the SDKs), so treat that as a no-match too. `422 ABSENCE_UNCONFIRMED` and `422 TOO_MANY_MATCHES` are different: the lookup could not decide, so [record the check as inconclusive](/errors/#verification-errors) and review it. Some lookups continue in the background (`202` with a `job_id`); `verifyAndWait` / `verify_and_wait` covers both cases.
 
-A dissolved, revoked, or withdrawn entity should never enter onboarding as a live counterparty. Gating on `status` and `good_standing` first means your AML review only spends effort on entities that are actually operating.
+A dissolved, revoked, or withdrawn entity should never enter onboarding as a live counterparty. Record a `null` standing in the file as "not stated by the registry", and see [Interpreting status and good standing](/guides/kyb-pipeline/#interpreting-status-and-good-standing) for the other combinations. Gating on both fields first means your AML review only spends effort on entities that are actually operating.
 
 ## Step 2 — Pull the officers and registered agent
 
@@ -60,11 +62,11 @@ const job = await biz.verification.verifyAndWait(
 );
 
 const record = job.data;
-for (const officer of record.officers) {
+for (const officer of record?.officers ?? []) {
   // Feed officer.name into your sanctions / PEP / UBO screening.
 }
-record.registered_agent?.name;
-record.principal_address;
+record?.registered_agent?.name;
+record?.principal_address;
 ```
   </TabItem>
   <TabItem label="Python">
@@ -76,21 +78,21 @@ job = biz.verification.verify_and_wait(
 )
 
 record = job.data
-for officer in record.officers:
-    ...  # Feed officer.name into your sanctions / PEP / UBO screening.
-record.registered_agent  # name + address
-record.principal_address
+for officer in record["officers"]:
+    ...  # Feed officer["name"] into your sanctions / PEP / UBO screening.
+record["registered_agent"]  # name + address
+record["principal_address"]
 ```
   </TabItem>
 </Tabs>
 
 ## Coverage varies by registry
 
-What the officer and agent fields contain depends on what each jurisdiction's registry publishes. Some registries expose a full officer and director list; others publish only the registered agent and principal office. Check the [coverage page](/coverage) for what a given jurisdiction returns, and treat an empty `officers` list as "the registry doesn't publish officers here," not as "no officers exist."
+What the officer and agent fields contain depends on what each jurisdiction's registry publishes. Some registries expose a full officer and director list; others publish only the registered agent and principal office. Finland and the District of Columbia, for example, return no officers. Check the [coverage page](/coverage) for what a given jurisdiction returns, and treat an empty `officers` list as "no officers in the available record," not as "no officers exist."
 
 ## Keep an auditable record
 
-Every deep result carries a `jurisdiction_id` and, when you fetch it later, a `last_verified_at`. Persist both so your AML file records exactly which official entity you screened and when. Because the record reflects the current registry state on each request — no stale snapshot — a periodic re-check surfaces a counterparty that has since been dissolved or lost good standing.
+Every deep result carries a `jurisdiction_id` and, when you fetch it later, a `last_verified_at`. Persist both so your AML file records exactly which official entity you screened and when. Re-check periodically to catch a counterparty that has since been dissolved or lost good standing. Add `force_refresh: true` to a deep verification when you need a new lookup instead of a recent stored result.
 
 ## Related
 

@@ -77,7 +77,7 @@ resp, err := client.Search.Find(ctx, bv.SearchParams{
     Limit:        10,
 })
 for _, r := range resp.Results {
-    fmt.Printf("%s (confidence: %d%%)\n", r.EntityName, r.Confidence)
+    fmt.Printf("%s (confidence: %.2f)\n", r.EntityName, r.Confidence)
 }
 
 // Auto-paginate
@@ -93,7 +93,7 @@ if err := iter.Err(); err != nil {
 
 ## Fetch a cached entity
 
-Retrieve a previously verified business by its entity ID (returned from a `Verify` or `Search` call) — free, no credits charged.
+Retrieve a previously verified business by its entity ID (returned by `Verify` and by the job status) — free, no credits charged.
 
 ```go
 entity, err := client.Entities.Get(ctx, "550e8400-e29b-41d4-a716-446655440000")
@@ -166,7 +166,7 @@ client := bv.New(
 ```go
 import "errors"
 
-entity, err := client.Entities.Get(ctx, "ent_nonexistent")
+entity, err := client.Entities.Get(ctx, "00000000-0000-4000-8000-000000000000")
 if err != nil {
     var notFound *bv.NotFoundError
     var noCredits *bv.InsufficientCreditsError

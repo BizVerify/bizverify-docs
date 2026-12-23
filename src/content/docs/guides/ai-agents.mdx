@@ -21,7 +21,7 @@ BizVerify serves a ready-to-use `tools` array at a public endpoint. Fetch it and
   <TabItem label="Node.js">
 ```javascript
 import OpenAI from 'openai';
-import BizVerify from '@bizverify/sdk';
+import { BizVerify } from '@bizverify/sdk';
 
 const openai = new OpenAI();
 const bv = new BizVerify({ apiKey: 'bv_live_...' });
@@ -39,7 +39,10 @@ const response = await openai.chat.completions.create({
 for (const call of response.choices[0].message.tool_calls ?? []) {
   const args = JSON.parse(call.function.arguments);
   if (call.function.name === 'verify_business') {
-    const result = await bv.verification.verify(args.entity_name, args.jurisdiction);
+    const result = await bv.verification.verify({
+      entity_name: args.entity_name,
+      jurisdiction: args.jurisdiction,
+    });
     // Send result back to the model...
   }
 }
@@ -201,7 +204,7 @@ In the `bizverify-agents` LangChain and CrewAI tools, `list_jurisdictions` also 
 
 ## Authentication
 
-All tool integrations use **API key** authentication. Get a key at [bizverify.co](https://bizverify.co) — 50 free credits on signup.
+All tool integrations use **API key** authentication. Get a key at [bizverify.co](https://bizverify.co) — 50 free credits when you verify your email.
 
 - **OpenAI / Anthropic:** You handle auth in your tool execution code using a BizVerify SDK
 - **LangChain / CrewAI:** Pass `api_key=` or set `BIZVERIFY_API_KEY` env var

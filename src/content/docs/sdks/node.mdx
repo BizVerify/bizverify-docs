@@ -80,7 +80,7 @@ for await (const entity of biz.search.findAll({ entity_name: 'Acme' })) {
 
 ## Fetch a cached entity
 
-Retrieve a previously verified business by its `entity_id` (returned from a `verify` or `search` call) — free, no credits charged.
+Retrieve a previously verified business by its `entity_id` (returned by `verify` and by the job status) — free, no credits charged.
 
 ```ts
 const entity = await biz.entities.get('550e8400-e29b-41d4-a716-446655440000');
