@@ -105,7 +105,19 @@ npx mcp-remote https://api.bizverify.co/mcp
 
 ## Authentication
 
-On first use, your AI tool will prompt you to authenticate via OAuth. This is automatic — follow the browser flow to log in and authorize. Unless the client asks for other scopes, the token gets `verify`, `account:read` and `billing`, which covers every tool. See [OAuth access](/authentication/#oauth-access).
+When a protected tool returns `401`, an OAuth client can use the protected resource metadata URL and scope in `WWW-Authenticate` to start sign-in. Follow the browser prompt to authorize access. Clients that omit the scope request receive `verify`, `account:read` and `billing` by default. See [OAuth access](/authentication/#oauth-access).
+
+### Tool permissions
+
+Discovery, `initialize`, `tools/list`, `get_config` and `list_jurisdictions` work without sign-in.
+
+| OAuth scope | Protected tools |
+| --- | --- |
+| `verify` | `verify_business`, `check_job_status`, `search_entities` |
+| `account:read` | `get_entity`, `get_entity_history`, `get_account` |
+| `billing` | `purchase_credits` |
+
+If a valid access token lacks the required scope, the server returns `403` with `insufficient_scope`. Ask the user to authorize that scope before retrying. Repeating the request with the same token will fail again.
 
 Alternatively, pass your API key directly via the `X-API-Key` header if your tool supports custom headers.
 
