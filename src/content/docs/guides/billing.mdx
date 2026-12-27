@@ -5,25 +5,35 @@ description: How credits work, what operations cost, and how to purchase more.
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
+[Get an API key and see current pricing](https://bizverify.co/#pricing). Check [coverage](/coverage/) to see which operations are available for each jurisdiction.
+
 ## How credits work
 
-BizVerify uses a prepaid credit system. Credits are deducted when you make verification or search requests. If a job fails after all retry attempts, credits are automatically refunded.
+BizVerify uses a prepaid credit system. Credits are deducted when you make verification or search requests. For failed jobs, check `credits_refunded` on the job status response.
 
 New accounts start with **50 free credits**.
+
+The monthly top-up brings a balance below 50 back to 50. For example, if 12 credits remain, the top-up adds 38. A higher balance stays unchanged.
 
 ## Operation costs
 
 | Operation | Credits | Notes |
 |-----------|---------|-------|
-| Quick check | 1 | Existence, status, and good-standing. Fast, always-available answer. |
+| Quick check | 1 | Existence, plus status and standing when available. |
 | Deep verification | 15 | Adds entity type, formation date, registered agent, officers, principal address, and filing history. Availability varies by jurisdiction. |
-| Deep verification (force refresh) | 25 | Same as deep, but bypasses cache to return the most current result. |
-| Search (per jurisdiction) | 2 | Charged per jurisdiction searched |
+| Deep verification (force refresh) | 25 | Requests a fresh result instead of a stored one. |
+| Search (per jurisdiction) | 2 | Pass a jurisdiction to limit your search to one register. |
 | Entity history | 5 | Historical verification snapshots |
 | Entity lookup | Free | Retrieve cached entity by ID |
 | Job status check | Free | Poll async job status |
 
 See the [Verification tiers](/concepts/tiers/) page for when to use quick vs deep, and the [Coverage](/coverage/) page for per-jurisdiction tier availability.
+
+## Estimate the cost of supplier checks
+
+Ten quick checks use 10 credits. If two suppliers need a separate deep verification, add 30 credits. Five single-jurisdiction searches add another 10, bringing the total to **50 credits**. [See the supplier workflow](/guides/kyb-pipeline/) for how to handle uncertain matches.
+
+To estimate a search across all active jurisdictions, count entries with `capabilities.search` under `jurisdictions.supported.us` and `jurisdictions.supported.international` in [the current configuration](https://api.bizverify.co/v1/config). Multiply that count by `pricing.creditCosts.search`. Pass a single `jurisdiction` when you know where the company is registered.
 
 ## Credit headers
 
@@ -101,7 +111,7 @@ This returns a Stripe checkout URL. Complete the payment there and credits are a
 
 ## Refunds
 
-Credits are automatically refunded when a verification or search job fails after all retry attempts. You don't need to take any action — the refund happens immediately and your balance is updated.
+If a verification cannot return a definite answer, check the job status and your transaction history for the refund.
 
 The `X-Credits-Remaining` header on subsequent requests will reflect the refunded amount.
 
@@ -117,7 +127,7 @@ Refunds are for calls that couldn't produce an answer at all:
 | Confirmed no-match | `404 ENTITY_NOT_FOUND` | Yes |
 | Source temporarily unavailable | `503 DATA_SOURCE_UNAVAILABLE` | No — refunded |
 | Source timed out | `504 DATA_SOURCE_TIMEOUT` | No — refunded |
-| Async job failed after all retries | webhook `verification.failed` | No — refunded |
+| Async verification failed | job `failed` | Check `credits_refunded` |
 
 In rare cases, refunds can also be issued manually by BizVerify support. Contact [support@bizverify.co](mailto:support@bizverify.co) if you believe a charge was incorrect.
 

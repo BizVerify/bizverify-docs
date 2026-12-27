@@ -5,7 +5,7 @@ description: Every supported jurisdiction and which verification tiers are avail
 
 import CoverageTable from '../../components/CoverageTable.astro';
 
-This is the live list of every active BizVerify jurisdiction and the tier(s) available for each. Data is fetched directly from [`/v1/config`](https://api.bizverify.co/v1/config) at page load — it reflects the current state of the platform.
+The table reads [the current API configuration](https://api.bizverify.co/v1/config) when you open this page. Use the jurisdiction code in the `jurisdiction` field of a [verification request](/quickstart/). [Try a browser lookup](https://bizverify.co/check/) for selected locations.
 
 - **Quick check** is available in every active jurisdiction.
 - **Deep verification** availability varies. Where deep isn't listed, [requesting deep returns a quick result with a reason](/concepts/tiers/#what-happens-if-i-ask-for-deep-in-a-quick-only-jurisdiction).

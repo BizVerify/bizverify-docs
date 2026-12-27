@@ -1,30 +1,19 @@
 ---
 title: Async Jobs
-description: How async verification and search jobs work — polling, webhooks, and the job lifecycle.
+description: Handle a pending business verification with polling or webhooks, and distinguish job status from registration status.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
+[Get an API key](https://bizverify.co/#pricing) and [submit a verification](/quickstart/). [Checking a job’s status](/guides/billing/) is free.
+
 ## When jobs are async
 
-Both `POST /v1/verify` and `POST /v1/search` can return results in two ways:
-
-- **Immediate** (`200`) — the entity is already cached from a previous verification. You get the full result in the response.
-- **Async** (`202 Accepted`) — a background job is created to retrieve the record from the official source. You get a `job_id` to track progress.
-
-Most first-time verifications are async. Subsequent lookups of the same entity are usually immediate.
+`POST /v1/verify` returns HTTP 200 when the result is ready and HTTP 202 when you need to wait. Save the `job_id` from a pending response.
 
 ## Job lifecycle
 
-```
-pending → processing → completed
-                     → failed (credits auto-refunded)
-```
-
-1. **Pending** — job is queued, waiting to be processed
-2. **Processing** — the latest record is being retrieved from the official source
-3. **Completed** — data retrieved successfully, entity cached
-4. **Failed** — all retry attempts exhausted (3 attempts total). Credits are automatically refunded. See [Credits & Billing](/guides/billing/) for refund details.
+The job starts as `pending` and may move through `running` before reaching `completed` or `failed`. Stop polling at either final state. Check `credits_refunded` on failure. A confirmed no-match is billed.
 
 ## Consuming results
 
@@ -37,34 +26,16 @@ curl https://api.bizverify.co/v1/verify/status/{job_id} \
   -H "X-API-Key: bv_live_..."
 ```
 
-Response while pending/processing:
+An example of the fields to read while the job is running:
+
 ```json
 {
-  "status": "processing",
-  "job_id": "job_abc123"
+  "status": "running",
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10"
 }
 ```
 
-Response when complete:
-```json
-{
-  "status": "completed",
-  "job_id": "job_abc123",
-  "entity_id": "ent_xyz",
-  "data": {
-    "entity_name": "ACME CORPORATION",
-    "entity_type": "corporation",
-    "status": "active",
-    "jurisdiction": "us-fl",
-    "formation_date": "2015-03-12",
-    "confidence": 95
-  }
-}
-```
-
-:::tip
-Poll every 2-3 seconds. Most jobs complete within 10-30 seconds.
-:::
+When the job completes, read the business status from `data.status`. See the [completed response](/quickstart/) and [supplier onboarding example](/guides/kyb-pipeline/). Space polls a few seconds apart. If your application reaches its time limit, save the job ID and resume later.
 
 ### Option 2: Webhooks
 
@@ -106,8 +77,6 @@ The SDKs provide convenience methods that handle polling automatically:
   </TabItem>
 </Tabs>
 
-## Search jobs
+## Search
 
-`POST /v1/search` works the same way. When searching across multiple jurisdictions, each jurisdiction creates a separate job. The response aggregates results as they complete.
-
-If some jurisdictions fail while others succeed, you are only charged for the successful ones. The response includes a `jurisdictions_failed` array so you know which ones had issues.
+`POST /v1/search` returns results directly. It does not create a verification job. To limit the cost, specify a jurisdiction. Check `jurisdictions_failed` before treating an empty result as evidence that no companies match.

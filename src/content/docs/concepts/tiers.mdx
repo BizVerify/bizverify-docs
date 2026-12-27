@@ -11,7 +11,7 @@ BizVerify offers two verification tiers. They are parallel products, not differe
 
 **1 credit. Available in every active jurisdiction.**
 
-Answers the core question: **does this business exist, and is it currently active?**
+Check whether a business is registered. Status may be `unknown` and good standing may be `null` when the register does not supply that information.
 
 Returns:
 - `exists`
@@ -20,13 +20,13 @@ Returns:
 - `entity_name` (canonical / registered form)
 - `jurisdiction`
 
-Use quick check when you need to confirm a counterparty is real and operational — onboarding forms, invoice validation, lead qualification, real-time flows where sub-second latency matters.
+A [supplier onboarding workflow](/guides/kyb-pipeline/) can use these fields to flag records for review.
 
 ## Deep verification
 
 **15 credits. Available in a subset of jurisdictions.**
 
-Returns everything from quick check, **plus**:
+Additional fields vary by jurisdiction and can include:
 - `entity_type` (LLC, corporation, LP, etc.)
 - `formation_date`
 - `jurisdiction_id` (the registry identifier)
@@ -62,12 +62,12 @@ When deep is available, responses include `"full_verification_available": true` 
 
 | You need to know… | Tier |
 |---|---|
-| Is this business real and active right now? | Quick |
-| Is this the right counterparty to sign a contract with? | Deep |
-| Is the invoice from a legitimate company? | Quick |
+| Is the business registered, and what status is available? | Quick |
+| What is the registered address? | Deep |
+| Does the legal name match a registered company? | Quick |
 | Who are the officers and registered agent? | Deep |
 | Does this company match my CRM record? | Quick |
-| Full KYB file for compliance review | Deep |
+| What formation date is recorded? | Deep |
 
 If in doubt, start with quick. You can always promote to deep on the entities that matter.
 

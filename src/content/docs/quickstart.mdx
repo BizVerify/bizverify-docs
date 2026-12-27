@@ -1,15 +1,17 @@
 ---
 title: Quickstart
-description: Get your API key and make your first business verification request in under 5 minutes.
+description: Get a BizVerify API key, run a business registration check and handle an immediate response or a pending job.
 ---
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+You can [try a lookup without a key](https://bizverify.co/check/) in selected jurisdictions. The REST API requires a key.
 
 <Steps>
 
 1. **Get an API key**
 
-   Send your email to get a one-time verification code:
+   [Get your API key in a browser](https://bizverify.co/#pricing) and skip to step 2, or request a one-time code below. Review the [terms](https://bizverify.co/terms/) before accepting them.
 
    ```bash
    curl -X POST https://api.bizverify.co/v1/auth/request-access \
@@ -40,12 +42,14 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 2. **Verify a business**
 
+   Set `BIZVERIFY_API_KEY` in your server environment. Replace the illustrative company name and jurisdiction with a known registration from [coverage](/coverage/). A quick check costs one credit. A confirmed no-match also costs one credit.
+
    <Tabs syncKey="lang">
      <TabItem label="cURL">
      ```bash
      curl -X POST https://api.bizverify.co/v1/verify \
        -H "Content-Type: application/json" \
-       -H "X-API-Key: bv_live_abc123..." \
+       -H "X-API-Key: $BIZVERIFY_API_KEY" \
        -d '{"entity_name": "Acme Corporation", "jurisdiction": "us-fl"}'
      ```
      </TabItem>
@@ -53,7 +57,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
      ```ts
      import { BizVerify } from '@bizverify/sdk';
 
-     const biz = new BizVerify({ apiKey: 'bv_live_abc123...' });
+     const biz = new BizVerify({ apiKey: process.env.BIZVERIFY_API_KEY });
      const result = await biz.verification.verify({
        entity_name: 'Acme Corporation',
        jurisdiction: 'us-fl',
@@ -62,41 +66,48 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
      </TabItem>
      <TabItem label="Python">
      ```python
+     import os
      from bizverify import BizVerify
 
-     client = BizVerify(api_key="bv_live_abc123...")
+     client = BizVerify(api_key=os.environ["BIZVERIFY_API_KEY"])
      result = client.verification.verify("Acme Corporation", "us-fl")
      ```
      </TabItem>
    </Tabs>
 
-   If the result is cached, you get an immediate response with `status: "completed"`. Otherwise, you get `status: "pending"` with a `job_id`.
+   On HTTP 200, read `data` from the completed response. On HTTP 202, save the `job_id` and continue to step 3. A job can complete even when the registry does not state the business status. The top-level `status` describes the request. The company's registration status is in `data.status`.
+
+   Check `verification_level` for the tier actually returned. A deep request in a quick-only jurisdiction returns a quick result with `full_verification_available: false` and a `reason`. See [Verification tiers](/concepts/tiers/).
 
 3. **Poll for results (if async)**
 
-   If you received a `job_id`, poll until the job completes:
+   If you received a `job_id`, poll until `status` is `completed` or `failed`:
 
    ```bash
-   curl https://api.bizverify.co/v1/verify/status/job_abc123 \
-     -H "X-API-Key: bv_live_abc123..."
+   curl https://api.bizverify.co/v1/verify/status/3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10 \
+     -H "X-API-Key: $BIZVERIFY_API_KEY"
    ```
 
-   Response when complete:
+   Illustrative response when complete:
    ```json
    {
+     "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
      "status": "completed",
-     "job_id": "job_abc123",
-     "entity_id": "ent_xyz",
+     "jurisdiction": "us-fl",
+     "created_at": "2026-10-29T12:00:00.000Z",
+     "completed_at": "2026-10-29T12:00:14.000Z",
+     "entity_id": "a1b2c3d4-0000-4000-8000-000000000000",
      "data": {
-       "entity_name": "ACME CORPORATION",
-       "entity_type": "corporation",
+       "exists": true,
        "status": "active",
-       "jurisdiction": "us-fl",
-       "formation_date": "2015-03-12",
-       "confidence": 95
+       "good_standing": null,
+       "entity_name": "ACME CORPORATION",
+       "jurisdiction": "us-fl"
      }
    }
    ```
+
+   `status` is one of `pending`, `running`, `completed` or `failed`. See [Async Jobs](/guides/async-jobs/) for the full response and failure handling.
 
    :::tip
    Use [webhooks](/webhooks/) instead of polling to get notified when a job completes.
@@ -106,15 +117,16 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## Credit costs
 
-Operations cost between 1-25 credits. Entity lookups and job status checks are free. See [Credits & Billing](/guides/billing/) for the full pricing table.
+A deep verification uses 15 credits, or 25 with a forced refresh. A search costs 2 credits per jurisdiction searched. Entity lookups and job status checks are free. See [Credits & Billing](/guides/billing/) for the full pricing table.
 
 ## Next steps
 
+- [Check a supplier before onboarding](/guides/kyb-pipeline/)
 - [Authentication](/authentication/) — API keys, key management
 - [Credits & Billing](/guides/billing/) — Credit costs and purchasing
 - [Async Jobs](/guides/async-jobs/) — Polling, webhooks, and the job lifecycle
 - [Error Codes](/errors/) — Handle errors gracefully
-- [Jurisdiction Coverage](/jurisdictions/) — All supported jurisdictions
+- [Jurisdiction Coverage](/coverage/) — All supported jurisdictions
 - [MCP Setup](/mcp/setup/) — Use BizVerify from AI tools
 - [OpenAPI Spec](https://api.bizverify.co/v1/openapi.json) — Machine-readable API schema
 - [API Reference](https://api.bizverify.co/reference) — Full endpoint documentation
