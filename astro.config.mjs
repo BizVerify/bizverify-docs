@@ -21,7 +21,8 @@ export default defineConfig({
 			editLink: {
 				baseUrl: 'https://github.com/bizverify/bizverify-docs/edit/main/',
 			},
-			lastUpdated: true,
+			// Shallow production checkouts report the deployment commit for unchanged guides.
+			lastUpdated: false,
 			customCss: ['./src/styles/custom.css'],
 			sidebar: [
 				{ label: 'Welcome', slug: '' },

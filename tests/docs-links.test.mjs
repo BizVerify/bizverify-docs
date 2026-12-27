@@ -24,3 +24,13 @@ test('the sitemap and generated links use canonical docs URLs', () => {
   }
   assert.deepEqual(issues, []);
 });
+
+test('docs omit unverified modification dates on shallow builds', () => {
+  for (const file of ['sitemap-index.xml', 'sitemap-0.xml']) {
+    assert.doesNotMatch(readFileSync(new URL(file, dist), 'utf8'), /<lastmod>/);
+  }
+  for (const page of pages) {
+    const html = readFileSync(new URL(new URL(page).pathname.slice(1) + 'index.html', dist), 'utf8');
+    assert.ok(!html.includes('Last updated: <time'), page);
+  }
+});
