@@ -115,7 +115,7 @@ Discovery, `initialize`, `tools/list`, `get_config` and `list_jurisdictions` wor
 | --- | --- |
 | `verify` | `verify_business`, `check_job_status`, `search_entities` |
 | `account:read` | `get_entity`, `get_entity_history`, `get_account` |
-| `billing` | `purchase_credits` |
+| `billing` | `purchase_credits` when checkout is enabled |
 
 If a valid access token lacks the required scope, the server returns `403` with `insufficient_scope`. Ask the user to authorize that scope before retrying. Repeating the request with the same token will fail again.
 
@@ -133,7 +133,9 @@ Alternatively, pass your API key directly via the `X-API-Key` header if your too
 | `get_entity` | Yes | Free | Get cached entity details |
 | `get_entity_history` | Yes | 5 credits | Get historical verification snapshots (`limit` 1–200, default 50) |
 | `get_account` | Yes | Free | View account details and credit balance |
-| `purchase_credits` | Yes | Free | Get a Stripe checkout link to buy credits |
+| `purchase_credits` | Yes | Free | Create a Stripe checkout link when checkout is enabled |
+
+The server advertises `purchase_credits` only when checkout is enabled. Check `tools/list` before offering a purchase. If the tool is absent, you can still use your available credits. Creating a checkout link never charges your card. You complete payment separately on Stripe.
 
 ## Example prompts
 
