@@ -11,7 +11,7 @@ BizVerify provides pre-built tool definitions for major LLM platforms, plus nati
 
 If your client supports [Model Context Protocol](https://modelcontextprotocol.io/), use BizVerify's built-in MCP server. This is the recommended approach for Claude Desktop, Cursor, Windsurf, and other MCP-compatible tools.
 
-See the [MCP Setup guide](/mcp/setup) for configuration instructions.
+See the [MCP Setup guide](/mcp/setup/) for configuration instructions.
 
 ## OpenAI Function Calling
 
@@ -73,7 +73,7 @@ response = client.chat.completions.create(
 
 **Endpoint:** `GET https://api.bizverify.co/tools/openai.json`
 
-The tool definitions tell the model what's available. Your code handles execution using the [Node.js](/sdks/node), [Python](/sdks/python), or [Go](/sdks/go) SDK.
+The tool definitions tell the model what's available. Your code handles execution using the [Node.js](/sdks/node/), [Python](/sdks/python/), or [Go](/sdks/go/) SDK.
 
 ## Anthropic Tool Use
 
@@ -207,9 +207,9 @@ In the `bizverify-agents` LangChain and CrewAI tools, `list_jurisdictions` also 
 
 ## Authentication
 
-All tool integrations use **API key** authentication. Get a key at [bizverify.co](https://bizverify.co) — 50 free credits when you verify your email.
+All tool integrations use **API key** authentication. Get a key at [bizverify.co](https://bizverify.co/) — 50 free credits when you verify your email.
 
 - **OpenAI / Anthropic:** You handle auth in your tool execution code using a BizVerify SDK
 - **LangChain / CrewAI:** Pass `api_key=` or set `BIZVERIFY_API_KEY` env var
 - **n8n:** Configure in the BizVerify API credential
-- **MCP:** Uses OAuth — see [MCP Setup](/mcp/setup)
+- **MCP:** Uses OAuth — see [MCP Setup](/mcp/setup/)

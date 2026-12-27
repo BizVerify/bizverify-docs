@@ -9,8 +9,8 @@ A raw lead is usually just a typed company name. Lead enrichment turns that stri
 
 ## Two enrichment paths
 
-- **Exact name on signup** → a [quick check](/concepts/tiers) confirms the entity and returns the canonical name in one call, fast enough to run inline.
-- **Fuzzy or partial name** → [search](/sdks/node) first to resolve candidates, then verify the chosen match.
+- **Exact name on signup** → a [quick check](/concepts/tiers/) confirms the entity and returns the canonical name in one call, fast enough to run inline.
+- **Fuzzy or partial name** → [search](/sdks/node/) first to resolve candidates, then verify the chosen match.
 
 ## Real-time enrichment on signup
 
@@ -66,7 +66,7 @@ else:
 
 Even the quick check upgrades a lead: a messy input becomes the canonical registered name, plus a real/active signal you can score on. Store `good_standing` as it comes: `null` means that the check doesn't state it, and only `false` should lower a score. In [Delaware and New Jersey](/coverage/#reading-status-and-good_standing) `status` is `unknown`, so a match there confirms the registration but not that the company is active.
 
-`data` is missing when the lookup continues in the background (`202` with a `job_id`). Use `verifyAndWait` / `verify_and_wait`, or a [webhook](/webhooks), to receive those results.
+`data` is missing when the lookup continues in the background (`202` with a `job_id`). Use `verifyAndWait` / `verify_and_wait`, or a [webhook](/webhooks/), to receive those results.
 
 ## Resolve fuzzy names with search
 
@@ -103,7 +103,7 @@ if best and best.confidence >= 0.85:
 
 ## Enrich the full record in batch
 
-For an existing CRM, run [deep verification](/concepts/tiers) over your accounts to attach the structured record — `entity_type`, `formation_date`, `registered_agent`, `principal_address`, and the `jurisdiction_id`. Deep verifications are asynchronous; use [webhooks](/webhooks) to collect results without blocking your batch.
+For an existing CRM, run [deep verification](/concepts/tiers/) over your accounts to attach the structured record — `entity_type`, `formation_date`, `registered_agent`, `principal_address`, and the `jurisdiction_id`. Deep verifications are asynchronous; use [webhooks](/webhooks/) to collect results without blocking your batch.
 
 ```ts
 import type { DeepVerificationData } from '@bizverify/sdk';
@@ -124,6 +124,6 @@ Two leads with slightly different spellings of the same company resolve to the s
 
 ## Related
 
-- [Verification tiers](/concepts/tiers) — quick for real-time, deep for the full record
-- [KYB Pipeline](/guides/kyb-pipeline) — when enrichment doubles as a compliance gate
-- [AI Agents](/guides/ai-agents) — enrich leads from an agent workflow
+- [Verification tiers](/concepts/tiers/) — quick for real-time, deep for the full record
+- [KYB Pipeline](/guides/kyb-pipeline/) — when enrichment doubles as a compliance gate
+- [AI Agents](/guides/ai-agents/) — enrich leads from an agent workflow
