@@ -1,15 +1,17 @@
 ---
 title: Quickstart
-description: Get your API key and make your first business verification request in under 5 minutes.
+description: Get a BizVerify API key, run a business registration check and handle an immediate response or a pending job.
 ---
 
 import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+You can [try a lookup without a key](https://bizverify.co/check/) in selected jurisdictions. The REST API requires a key.
 
 <Steps>
 
 1. **Get an API key**
 
-   Send your email to get a one-time verification code:
+   [Get your API key in a browser](https://bizverify.co/#pricing) and skip to step 2, or request a one-time code below. Review the [terms](https://bizverify.co/terms/) before accepting them.
 
    ```bash
    curl -X POST https://api.bizverify.co/v1/auth/request-access \
@@ -40,12 +42,14 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 2. **Verify a business**
 
+   Set `BIZVERIFY_API_KEY` in your server environment. Replace the illustrative company name and jurisdiction with a known registration from [coverage](/coverage/). A quick check costs one credit. A confirmed no-match also costs one credit.
+
    <Tabs syncKey="lang">
      <TabItem label="cURL">
      ```bash
      curl -X POST https://api.bizverify.co/v1/verify \
        -H "Content-Type: application/json" \
-       -H "X-API-Key: bv_live_abc123..." \
+       -H "X-API-Key: $BIZVERIFY_API_KEY" \
        -d '{"entity_name": "Acme Corporation", "jurisdiction": "us-fl"}'
      ```
      </TabItem>
@@ -53,7 +57,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
      ```ts
      import { BizVerify } from '@bizverify/sdk';
 
-     const biz = new BizVerify({ apiKey: 'bv_live_abc123...' });
+     const biz = new BizVerify({ apiKey: process.env.BIZVERIFY_API_KEY });
      const result = await biz.verification.verify({
        entity_name: 'Acme Corporation',
        jurisdiction: 'us-fl',
@@ -62,9 +66,10 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
      </TabItem>
      <TabItem label="Python">
      ```python
+     import os
      from bizverify import BizVerify
 
-     client = BizVerify(api_key="bv_live_abc123...")
+     client = BizVerify(api_key=os.environ["BIZVERIFY_API_KEY"])
      result = client.verification.verify("Acme Corporation", "us-fl")
      ```
      </TabItem>
@@ -82,7 +87,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
      "data": {
        "exists": true,
        "status": "active",
-       "good_standing": true,
+       "good_standing": null,
        "entity_name": "ACME CORPORATION",
        "jurisdiction": "us-fl"
      },
@@ -119,7 +124,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
    ```bash
    curl https://api.bizverify.co/v1/verify/status/3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10 \
-     -H "X-API-Key: bv_live_abc123..."
+     -H "X-API-Key: $BIZVERIFY_API_KEY"
    ```
 
    Response when complete:
@@ -134,7 +139,7 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
      "data": {
        "exists": true,
        "status": "active",
-       "good_standing": true,
+       "good_standing": null,
        "entity_name": "ACME CORPORATION",
        "jurisdiction": "us-fl"
      }
@@ -151,15 +156,16 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## Credit costs
 
-Operations cost between 1-25 credits. Entity lookups and job status checks are free. See [Credits & Billing](/guides/billing/) for the full pricing table.
+A deep verification uses 15 credits, or 25 with a forced refresh. A search costs 2 credits per jurisdiction searched. Entity lookups and job status checks are free. See [Credits & Billing](/guides/billing/) for the full pricing table.
 
 ## Next steps
 
+- [Check a supplier before onboarding](/guides/kyb-pipeline/)
 - [Authentication](/authentication/) — API keys, key management
 - [Credits & Billing](/guides/billing/) — Credit costs and purchasing
 - [Async Jobs](/guides/async-jobs/) — Polling, webhooks, and the job lifecycle
 - [Error Codes](/errors/) — Handle errors gracefully
-- [Jurisdiction Coverage](/jurisdictions/) — All supported jurisdictions
+- [Jurisdiction Coverage](/coverage/) — All supported jurisdictions
 - [MCP Setup](/mcp/setup/) — Use BizVerify from AI tools
 - [OpenAPI Spec](https://api.bizverify.co/v1/openapi.json) — Machine-readable API schema
 - [API Reference](https://api.bizverify.co/reference) — Full endpoint documentation

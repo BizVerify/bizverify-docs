@@ -1,20 +1,53 @@
 ---
-title: KYB Pipeline
-description: Build a Know-Your-Business pipeline — gate on a quick existence and status check, enrich with deep verification, and interpret status and good standing.
+title: Check a supplier’s business registration
+description: Add a registry check to supplier onboarding. Handle pending jobs, ambiguous names and missing standing before requesting additional fields.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-A KYB (Know-Your-Business) pipeline answers two questions about a counterparty: **is it a real, active business?** and **what is the entity record behind it?** BizVerify maps those to two tiers — a [quick check](/concepts/tiers) that gates cheaply on every request, and [deep verification](/concepts/tiers) that returns the structured record when you need it. This guide wires them into one flow.
+Suppose a supplier enters a legal name and a registration jurisdiction. Start with a one-credit quick check. Compare the registered name with the supplier’s submission before saving the result. A registration record alone cannot establish who controls the business or whether a bank account belongs to it.
 
-## The two-stage pattern
+[Get an API key](https://bizverify.co/#pricing) or [try a browser lookup](https://bizverify.co/check/). See [coverage](/coverage/) for supported jurisdictions and [billing](/guides/billing/) for credit costs.
 
-1. **Gate** with a quick check (1 credit, available in every active jurisdiction). Confirm the entity exists, is active, and is not reported as out of good standing before you spend anything else.
-2. **Enrich** with deep verification (15 credits, a subset of jurisdictions) only for entities that pass the gate and need the full record — registered agent, officers, principal address.
+## Route the result
 
-Running the cheap check first keeps cost proportional to how far each counterparty gets in your funnel.
+This example uses a fictional supplier and a conservative policy that requires explicit standing. Pass the original submission and the JSON response from a [quick check](/quickstart/) to this function. Use the same function after polling. It runs locally and makes no requests.
 
-## Stage 1 — Gate on a quick check
+```js
+function routeSupplier(input, result) {
+  if (result.status === "pending" || result.status === "running") {
+    return result.job_id ? "poll" : "review";
+  }
+  const record = result.data;
+  if (result.status !== "completed" || record?.exists !== true) return "review";
+  const name = value => value?.trim().toUpperCase();
+  if (!name(input.entity_name) || name(input.entity_name) !== name(record.entity_name)
+      || !input.jurisdiction || input.jurisdiction !== record.jurisdiction) {
+    return "review";
+  }
+  if (record.status !== "active" || record.good_standing !== true) return "review";
+  return "continue";
+}
+
+const supplier = { entity_name: "Example Tools LLC", jurisdiction: "us-tx" };
+const response = {
+  status: "completed",
+  data: { ...supplier, exists: true, status: "active", good_standing: null }
+};
+console.log(routeSupplier(supplier, response)); // review
+```
+
+| Route | Next step |
+|---|---|
+| `poll` | Save the job ID. [Poll the status endpoint](/guides/async-jobs/) or receive a webhook. Reusing the job avoids paying for a second verification. |
+| `review` | Separate a request failure from an uncertain match. For several similar names, ask the supplier for its registered name and jurisdiction. If standing is `null`, the record did not establish it. Request evidence if your process requires it. |
+| `continue` | Save the registered name and jurisdiction, then proceed to the next onboarding check. This step alone does not approve a supplier. |
+
+Handle non-success HTTP responses in your client. A confirmed `404 ENTITY_NOT_FOUND` is billed. Check the submitted spelling before trying again. A timeout leaves the registration question open. See [error handling](/errors/).
+
+## SDK examples
+
+The examples below check status only when the record does not state standing. Use the stricter rule above if your process requires explicit standing.
 
 <Tabs>
   <TabItem label="Node.js">
@@ -80,11 +113,11 @@ else:
   </TabItem>
 </Tabs>
 
-A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer). When the lookup can't give a definite answer, it fails with `422` and is refunded; see [Verification errors](/errors/#verification-errors). Some lookups continue in the background (`202` with a `job_id`). `verifyAndWait` / `verify_and_wait` covers both cases; if such a job ends without a result, it raises `JobFailedError`, whose `code` is the job's `error_code` (SDK 0.4.0 and later). That is enough to auto-approve a clean counterparty or drop a questionable one into review — the hot-path decision most onboarding flows actually need.
+A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer). When the lookup can't give a definite answer, it fails with `422` and is refunded; see [Verification errors](/errors/#verification-errors). Some lookups continue in the background (`202` with a `job_id`). `verifyAndWait` / `verify_and_wait` covers both cases; if such a job ends without a result, it raises `JobFailedError`, whose `code` is the job's `error_code` (SDK 0.4.0 and later).
 
 ## Stage 2 — Enrich with deep verification
 
-For entities that pass the gate and need the full record, request deep verification. `verifyAndWait` handles the async job and returns the completed record. A few businesses have no detailed record: the call then fails with [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable) and is refunded, so keep the quick result and collect the details another way.
+If you need additional fields, check [coverage](/coverage/) before spending 15 credits on a separate deep request. `verifyAndWait` handles the async job and returns the completed record. A few businesses have no detailed record: the call then fails with [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable) and is refunded, so keep the quick result and collect the details another way.
 
 <Tabs>
   <TabItem label="Node.js">
@@ -138,17 +171,17 @@ Deep verification returns everything from the quick check plus `entity_type`, `f
 | `unknown` | `null` | Registered, status not stated (always the case in Delaware and New Jersey) — confirm the status another way if your policy needs it |
 | `dissolved` / `revoked` / `withdrawn` / `merged` | `false` | Fail — no longer a live counterparty |
 | `inactive` / `suspended` | `false` | Fail or review — on record but not operating normally (e.g. in liquidation) |
-| `inactive` | `null` | Not a live entity (e.g. a name-only record) — treat as no match |
+| `inactive` | `null` | Review the inactive record. Standing is unknown. |
 
 The exact status vocabulary varies by jurisdiction; the normalized `status` and `good_standing` fields are consistent across all of them, so one branch of logic works everywhere.
 
 ## Run it in batch
 
-For portfolio screening or re-verification, drive the same two stages over a list. Deep verifications are asynchronous — use [webhooks](/webhooks) to receive results instead of blocking, or [async jobs](/guides/async-jobs) to submit and poll. A job that ends without a definite answer is refunded automatically, so a transient registry issue never costs you.
+For portfolio screening or re-verification, drive the same two stages over a list. Deep verifications are asynchronous — use [webhooks](/webhooks/) to receive results instead of blocking, or [async jobs](/guides/async-jobs/) to submit and poll. A job that ends without a definite answer is refunded automatically, so a transient registry issue never costs you.
 
 ## Store the `jurisdiction_id`
 
-Persist the `jurisdiction_id` from each deep result. It is the stable registry key, so you can re-check the same entity later without matching names, and [fetch the cached record](/sdks/node) for free between verifications:
+Save the registry’s `jurisdiction_id` when available. To [read a stored record](/sdks/node/) at no additional cost, use the separate BizVerify `entity_id`:
 
 ```ts
 const entity = await biz.entities.get(storedEntityId);
@@ -157,7 +190,7 @@ console.log(entity.entity_name, entity.status, entity.last_verified_at);
 
 ## Related
 
-- [Verification tiers](/concepts/tiers) — quick vs deep, cost, and availability
-- [AI Agents](/guides/ai-agents) — run the gate from an LLM agent or MCP client
-- [Webhooks](/webhooks) and [Async Jobs](/guides/async-jobs) — batch and non-blocking flows
-- [Error Codes](/errors) — handling registry timeouts and no-match results
+- [Verification tiers](/concepts/tiers/) — quick vs deep, cost, and availability
+- [AI Agents](/guides/ai-agents/) — run the gate from an LLM agent or MCP client
+- [Webhooks](/webhooks/) and [Async Jobs](/guides/async-jobs/) — batch and non-blocking flows
+- [Error Codes](/errors/) — handling registry timeouts and no-match results

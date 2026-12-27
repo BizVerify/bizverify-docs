@@ -7,6 +7,14 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 The [Model Context Protocol (MCP)](https://modelcontextprotocol.io) lets AI tools call BizVerify directly. No SDK or code needed — paste a config snippet and start verifying businesses in natural language.
 
+## Test a connection
+
+Connect to `https://api.bizverify.co/mcp` using Streamable HTTP. Once connected, try this free prompt:
+
+> Use BizVerify to list the supported jurisdictions and show which offer deep verification. Do not run a business check.
+
+Look for jurisdiction codes and available tiers. Compare them with [coverage](/coverage/). For a paid operation, authorize your client through OAuth or [get an API key](https://bizverify.co/#pricing) if your client accepts custom headers. Keep keys out of prompts. Review [credit costs](/guides/billing/) before running a check.
+
 ## Connect your AI tool
 
 <Tabs syncKey="tool">
@@ -108,7 +116,7 @@ Alternatively, pass your API key directly via the `X-API-Key` header if your too
 | `get_config` | No | Free | Get service config (jurisdictions, pricing) |
 | `list_jurisdictions` | No | Free | List all jurisdictions, marking which are active, inactive or temporarily unavailable |
 | `verify_business` | Yes | 1-25 credits | Verify a business entity |
-| `search_entities` | Yes | 2 credits/jurisdiction | Search for entities by name. Without a jurisdiction, searches all active ones (up to 56 credits) |
+| `search_entities` | Yes | 2 credits/jurisdiction | Search for entities by name. Without a jurisdiction, searches all active ones |
 | `check_job_status` | Yes | Free | Check async verification job status |
 | `get_entity` | Yes | Free | Get cached entity details |
 | `get_entity_history` | Yes | 5 credits | Get historical verification snapshots (`limit` 1–200, default 50) |
@@ -127,5 +135,5 @@ Try these with any connected AI tool:
 
 ## Learn more
 
-- [BizVerify MCP landing page](https://bizverify.co/mcp) — visual overview and demo
+- [BizVerify MCP landing page](https://bizverify.co/mcp/) — visual overview and demo
 - [Model Context Protocol docs](https://modelcontextprotocol.io) — MCP specification

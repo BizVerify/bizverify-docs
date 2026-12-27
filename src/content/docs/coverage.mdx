@@ -5,12 +5,12 @@ description: Every supported jurisdiction, which verification tiers and fields a
 
 import CoverageTable from '../../components/CoverageTable.astro';
 
-This is the current list of every active BizVerify jurisdiction and the tier(s) available for each. The table is loaded from [`/v1/config`](https://api.bizverify.co/v1/config) when the page opens, so it reflects the platform as it is right now. There are **28 active jurisdictions** today: 19 US states, the District of Columbia, and the United Kingdom, France, Ireland, Norway, Czechia, Finland, Latvia and Slovakia.
+The table reads [the current API configuration](https://api.bizverify.co/v1/config) when you open this page. Use the jurisdiction code in the `jurisdiction` field of a [verification request](/quickstart/). [Try a browser lookup](https://bizverify.co/check/) for selected locations.
 
 - **Quick check** is available in every active jurisdiction.
 - **Deep verification** availability varies. Where deep isn't listed, [requesting deep returns a quick result with a reason](/concepts/tiers/#what-happens-if-i-ask-for-deep-in-a-quick-only-jurisdiction).
 - **Always async** jurisdictions answer a verification whose result isn't already on record with `202` and a `job_id`. See [Async Jobs](/guides/async-jobs/#when-jobs-are-async).
-- **Search** is available in every active jurisdiction. A search without `jurisdiction` (auto-search) covers all of them and costs 2 credits per jurisdiction searched, up to 56 credits today. Only jurisdictions that answered are charged. See [Search](/guides/async-jobs/#search) for how partial answers are reported.
+- **Search** is available in every active jurisdiction. A search without `jurisdiction` (auto-search) covers all of them and costs 2 credits per jurisdiction searched. Only jurisdictions that answered are charged. See [Search](/guides/async-jobs/#search) for how partial answers are reported.
 
 <CoverageTable />
 

@@ -80,7 +80,7 @@ Going over a request cap returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After` an
 
 - **Check headers proactively.** Monitor `X-RateLimit-Remaining` and slow down before hitting the limit rather than reacting to 429 errors.
 - **Use exponential backoff.** When you receive a 429, wait for `Retry-After` (equal to `details.retry_after_seconds`) before retrying. If you get repeated 429s, increase the wait time exponentially.
-- **Batch where possible.** A single search across multiple jurisdictions is one request against your rate limit, not one per jurisdiction. Credits are still charged per jurisdiction: an auto-search (no `jurisdiction`) costs up to 56 credits today, so pass `jurisdiction` when you know it.
+- **Batch where possible.** A single search across multiple jurisdictions is one request against your rate limit, not one per jurisdiction. Credits are still charged per jurisdiction: an auto-search (no `jurisdiction`) costs 2 credits per jurisdiction searched, so pass `jurisdiction` when you know it.
 - **Cache results.** Entity lookups (`GET /v1/entity/:id`) are free, so use them to retrieve previously verified entities instead of re-verifying. They are free in credits only: they still count toward your per-minute rate limit.
 - **Prefer webhooks to tight polling.** Each poll of `GET /v1/verify/status/:jobId` is a request against your limit. Polling every 2-3 seconds, or using a [webhook](/webhooks/), keeps well inside it.
 
