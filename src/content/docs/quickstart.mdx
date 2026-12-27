@@ -31,7 +31,7 @@ You can [try a lookup without a key](https://bizverify.co/check/) in selected ju
    ```json
    {
      "api_key": "bv_live_abc123...",
-     "key_id": "key_xyz",
+     "key_id": "7d9e4a52-1c3b-4f86-8a20-5b6c7d8e9f01",
      "label": "my-app"
    }
    ```
@@ -75,9 +75,48 @@ You can [try a lookup without a key](https://bizverify.co/check/) in selected ju
      </TabItem>
    </Tabs>
 
-   On HTTP 200, read `data` from the completed response. On HTTP 202, save the `job_id` and continue to step 3. A job can complete even when the registry does not state the business status. The top-level `status` describes the request. The company's registration status is in `data.status`.
+   A verification answers in one of two ways.
 
-   Check `verification_level` for the tier actually returned. A deep request in a quick-only jurisdiction returns a quick result with `full_verification_available: false` and a `reason`. See [Verification tiers](/concepts/tiers/).
+   **`200`, the result is ready.** Returned when the result is already on record or the lookup finishes within the request window:
+
+   ```json
+   {
+     "status": "completed",
+     "verification_level": "quick",
+     "full_verification_available": true,
+     "data": {
+       "exists": true,
+       "status": "active",
+       "good_standing": null,
+       "entity_name": "ACME CORPORATION",
+       "jurisdiction": "us-fl"
+     },
+     "entity_id": "a1b2c3d4-0000-4000-8000-000000000000",
+     "cached": false,
+     "credits_charged": 1
+   }
+   ```
+
+   **`202`, the result is on its way.** Some jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`, flagged `capabilities.alwaysAsync` in `GET /v1/jurisdictions`) answer in the background when the result isn't already on record, and any lookup that can't finish in time continues as a job. You get a `job_id` to poll or receive by webhook:
+
+   ```json
+   {
+     "status": "pending",
+     "verification_level": "quick",
+     "full_verification_available": true,
+     "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
+     "cached": false,
+     "credits_charged": 1
+   }
+   ```
+
+   Three fields describe the [verification tier](/concepts/tiers/) you got:
+
+   - `verification_level`: `quick` or `deep`, the tier actually performed. It can differ from what you asked for.
+   - `full_verification_available`: whether deep verification exists for this jurisdiction.
+   - `reason`: present only when `full_verification_available` is `false`. For example, `{ "code": "jurisdiction_quick_only", "message": "..." }` when you asked for deep in a quick-only jurisdiction and received (and were charged for) a quick result.
+
+   If the business isn't on record, the call returns `404 ENTITY_NOT_FOUND` instead. That is a result, and it is billed (see [Credits & Billing](/guides/billing/#a-confirmed-no-match-is-billed)). A `422` means that the lookup couldn't give the answer you asked for. It is refunded (see [Verification errors](/errors/#verification-errors)).
 
 3. **Poll for results (if async)**
 
@@ -88,7 +127,7 @@ You can [try a lookup without a key](https://bizverify.co/check/) in selected ju
      -H "X-API-Key: $BIZVERIFY_API_KEY"
    ```
 
-   Illustrative response when complete:
+   Response when complete:
    ```json
    {
      "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",

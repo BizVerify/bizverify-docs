@@ -27,6 +27,7 @@
         <th>Code</th>
         <th>Quick check</th>
         <th>Deep verification</th>
+        <th>Always async</th>
       </tr>
     </thead>
     <tbody id="coverage-body"></tbody>
@@ -70,6 +71,7 @@
             <td><code>${escapeHtml(r.code)}</code></td>
             <td>${r.supportsQuick ? '✓' : '—'}</td>
             <td>${r.supportsDeep ? '✓' : '—'}</td>
+            <td>${r.alwaysAsync ? 'Yes' : '—'}</td>
           </tr>
         `,
         )
@@ -99,12 +101,14 @@
           code: j.code,
           supportsQuick: !!j.capabilities?.supportsQuick,
           supportsDeep: !!j.capabilities?.supportsDeep,
+          alwaysAsync: !!j.capabilities?.alwaysAsync,
         }));
         const intl = (data.jurisdictions?.supported?.international || []).map((j) => ({
           name: j.name,
           code: j.code,
           supportsQuick: !!j.capabilities?.supportsQuick,
           supportsDeep: !!j.capabilities?.supportsDeep,
+          alwaysAsync: !!j.capabilities?.alwaysAsync,
         }));
         rows = [...us, ...intl].sort((a, b) => a.name.localeCompare(b.name));
 

@@ -11,22 +11,22 @@ BizVerify offers two verification tiers. They are parallel products, not differe
 
 **1 credit. Available in every active jurisdiction.**
 
-Check whether a business is registered. Status may be `unknown` and good standing may be `null` when the register does not supply that information.
+Answers the core question: **does this business exist, and is it currently active?**
 
 Returns:
 - `exists`
-- `status` (active, inactive, dissolved, suspended, revoked, etc.)
-- `good_standing`
+- `status` (`active`, `inactive`, `dissolved`, `suspended`, `revoked`, `merged`, `withdrawn`, or `unknown` where the registry doesn't state it)
+- `good_standing` (`true`, `false`, or `null` for "not stated", which is [not a negative result](/coverage/#reading-status-and-good_standing))
 - `entity_name` (canonical / registered form)
 - `jurisdiction`
 
-A [supplier onboarding workflow](/guides/kyb-pipeline/) can use these fields to flag records for review.
+Use quick check when you need to confirm a counterparty is real and operational — onboarding forms, invoice validation, lead qualification and real-time flows.
 
 ## Deep verification
 
 **15 credits. Available in a subset of jurisdictions.**
 
-Additional fields vary by jurisdiction and can include:
+Returns everything from quick check, **plus**:
 - `entity_type` (LLC, corporation, LP, etc.)
 - `formation_date`
 - `jurisdiction_id` (the registry identifier)
@@ -58,16 +58,18 @@ This way you never pay for data you can't get, and a single integration works ac
 
 When deep is available, responses include `"full_verification_available": true` and no `reason` field.
 
+Even where deep is available, a few businesses have no detailed record. This currently affects Texas. A deep verification of such a business returns [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable) and is refunded. Request a quick verification instead.
+
 ## Choosing a tier
 
 | You need to know… | Tier |
 |---|---|
-| Is the business registered, and what status is available? | Quick |
-| What is the registered address? | Deep |
-| Does the legal name match a registered company? | Quick |
+| Is this business real and active right now? | Quick |
+| Is this the right counterparty to sign a contract with? | Deep |
+| Is the invoice from a legitimate company? | Quick |
 | Who are the officers and registered agent? | Deep |
 | Does this company match my CRM record? | Quick |
-| What formation date is recorded? | Deep |
+| Full KYB file for compliance review | Deep |
 
 If in doubt, start with quick. You can always promote to deep on the entities that matter.
 

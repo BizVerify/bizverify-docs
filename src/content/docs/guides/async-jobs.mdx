@@ -5,37 +5,118 @@ description: Handle a pending business verification with polling or webhooks, an
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-[Get an API key](https://bizverify.co/#pricing) and [submit a verification](/quickstart/). [Checking a job’s status](/guides/billing/) is free.
+[Get an API key](https://bizverify.co/#signup) and [submit a verification](/quickstart/). [Checking a job’s status](/guides/billing/) is free.
 
 ## When jobs are async
 
-`POST /v1/verify` returns HTTP 200 when the result is ready and HTTP 202 when you need to wait. Save the `job_id` from a pending response.
+`POST /v1/verify` answers in one of two ways:
+
+- **Immediate** (`200`) — the result is ready (stored from a previous verification, or looked up within the request window). The response carries `status: "completed"` and the result in `data`. Nothing more to do.
+- **Async** (`202 Accepted`) — the result is being prepared in the background. The response carries `status: "pending"` and a `job_id`. Poll [`GET /v1/verify/status/:jobId`](#option-1-polling) or [receive a webhook](/webhooks/).
+
+Most lookups answer immediately. You will get a `202` in two situations:
+
+- **Some jurisdictions always answer in the background.** In these jurisdictions (currently `us-ca`, `us-fl`, `us-ma` and `us-ny`), a verification whose result isn't already on record returns `202` with a `job_id`. Repeat lookups of an entity that is already on record are immediate. They are the jurisdictions with `capabilities.alwaysAsync: true` in `GET /v1/jurisdictions` and `GET /v1/config`; read that flag rather than hard-coding the list. See [Coverage](/coverage/#reading-capabilities-from-the-api).
+- **A lookup didn't finish in time.** If a lookup doesn't complete within the request window, it continues as a job instead of failing.
+
+Always branch on the HTTP status or on `status`, never assume a response is synchronous. Credits are charged when the request is accepted. They are refunded automatically if the job ends without a definite answer; a confirmed no-match is charged (see [Credits & Billing](/guides/billing/#refunds)).
+
+`POST /v1/search` is always synchronous and never returns a `job_id`. See [Search](#search).
 
 ## Job lifecycle
 
-The job starts as `pending` and may move through `running` before reaching `completed` or `failed`. Stop polling at either final state. Check `credits_refunded` on failure. A confirmed no-match is billed.
+```
+pending → running → completed
+                  → failed (credits refunded unless the business was not found)
+```
+
+1. **`pending`** — the job is queued and waiting to start.
+2. **`running`** — the latest record is being retrieved.
+3. **`completed`** — a matching entity was found. `data` holds the result and `entity_id` the cached entity ID.
+4. **`failed`** — the job ended without a result. `error_code` says why, with the same codes as a [synchronous verification](/errors/#verification-errors), and `error` explains it in words. With `ENTITY_NOT_FOUND`, the lookup completed and the business wasn't found: the charge stands and `credits_refunded` is `false`, the same rule as a [synchronous no-match](/guides/billing/#a-confirmed-no-match-is-billed). With any other code, there was no definite answer and the credits are refunded. Temporary failures are retried first, up to 3 attempts in total.
+
+These four are the only values of `status`. Jobs are private to the account that created them; an unknown job ID, or one belonging to another account, returns `404 JOB_NOT_FOUND`.
 
 ## Consuming results
 
 ### Option 1: Polling
 
-Poll the job status endpoint until the job completes:
+Poll the job status endpoint until `status` is `completed` or `failed`:
 
 ```bash
 curl https://api.bizverify.co/v1/verify/status/{job_id} \
   -H "X-API-Key: bv_live_..."
 ```
 
-An example of the fields to read while the job is running:
+Response while the job is in progress (`pending` or `running`):
 
 ```json
 {
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
   "status": "running",
-  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10"
+  "jurisdiction": "us-fl",
+  "created_at": "2026-10-29T12:00:00.000Z",
+  "completed_at": null
 }
 ```
 
-When the job completes, read the business status from `data.status`. See the [completed response](/quickstart/) and [supplier onboarding example](/guides/kyb-pipeline/). Space polls a few seconds apart. If your application reaches its time limit, save the job ID and resume later.
+Response when complete:
+
+```json
+{
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
+  "status": "completed",
+  "jurisdiction": "us-fl",
+  "created_at": "2026-10-29T12:00:00.000Z",
+  "completed_at": "2026-10-29T12:00:14.000Z",
+  "entity_id": "a1b2c3d4-0000-4000-8000-000000000000",
+  "data": {
+    "exists": true,
+    "status": "active",
+    "good_standing": true,
+    "entity_name": "ACME CORPORATION",
+    "jurisdiction": "us-fl"
+  }
+}
+```
+
+Response when failed:
+
+```json
+{
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
+  "status": "failed",
+  "jurisdiction": "us-fl",
+  "created_at": "2026-10-29T12:00:00.000Z",
+  "completed_at": "2026-10-29T12:01:30.000Z",
+  "error": "Verification could not be completed: the data source did not respond in time.",
+  "error_code": "DATA_SOURCE_TIMEOUT",
+  "credits_refunded": true
+}
+```
+
+| Field | Present | Description |
+|-------|---------|-------------|
+| `job_id` | always | The job ID returned by `POST /v1/verify` |
+| `status` | always | `pending`, `running`, `completed` or `failed` |
+| `jurisdiction` | always | Jurisdiction code the job was created for |
+| `created_at` | always | ISO 8601 timestamp |
+| `completed_at` | always | ISO 8601 timestamp, or `null` while the job is `pending` or `running` |
+| `data` | `completed` | The same object a synchronous `POST /v1/verify` returns in `data` — the [quick or deep result](/concepts/tiers/) for the level that was requested |
+| `entity_id` | `completed` | ID of the cached entity. Use it with `GET /v1/entity/:id` |
+| `error` | `failed` | Human-readable reason. The text may change, so don't match on it |
+| `error_code` | `failed` | Machine-readable reason, one of the [verification error codes](/errors/#verification-errors). `null` for jobs that failed before error codes were recorded. Treat a code you don't know as a general failure |
+| `credits_refunded` | `failed` | Whether the job's credits were refunded |
+
+:::note
+`entityId` (camelCase) is also returned alongside `entity_id` as a **deprecated alias** with the same value. Read `entity_id`; the alias is kept for the lifetime of v1 and will be removed in v2.
+:::
+
+`data` for a quick result contains `exists`, `status`, `good_standing`, `entity_name` and `jurisdiction`. A deep result adds `entity_type`, `formation_date`, `jurisdiction_id`, `registered_agent`, `officers`, `principal_address` and `filing_history_summary`. See [Verification tiers](/concepts/tiers/). The job status endpoint is free and counts against your [rate limit](/guides/rate-limits/).
+
+:::tip
+Poll every 2-3 seconds. Most jobs complete within 10-30 seconds. A job that can't complete is retried before it fails, so allow a few minutes. A job that can't start within 30 minutes fails and is refunded.
+:::
 
 ### Option 2: Webhooks
 
@@ -77,6 +158,39 @@ The SDKs provide convenience methods that handle polling automatically:
   </TabItem>
 </Tabs>
 
+If the job fails, the helper raises `JobFailedError`. From SDK version 0.4.0, its `code` is the job's `error_code`, so one check on `code` covers synchronous and asynchronous verifications. In earlier versions, and when a job has no code, it is `JOB_FAILED`.
+
 ## Search
 
-`POST /v1/search` returns results directly. It does not create a verification job. To limit the cost, specify a jurisdiction. Check `jurisdictions_failed` before treating an empty result as evidence that no companies match.
+`POST /v1/search` does not create jobs. It always answers directly with `200` and the matches found, sorted by `confidence`.
+
+- **With `jurisdiction`**, one jurisdiction is searched. The jurisdiction must be active and support search (`capabilities.canSearch` on `GET /v1/jurisdictions`); otherwise you get `400 JURISDICTION_NOT_SUPPORTED` before anything is charged. Every active jurisdiction supports search today, including the always-async ones.
+- **Without `jurisdiction`** (auto-search), every active jurisdiction that supports search is searched in parallel under a single overall deadline of about 20 seconds. It costs 2 credits per jurisdiction searched. Jurisdictions that are [temporarily unavailable](/coverage/#availability) are skipped.
+
+Any jurisdiction that doesn't answer in time (or at all) is listed in `jurisdictions_failed` alongside the results that did arrive, and you are **not charged** for it. Only jurisdictions that answered count toward `credits_charged` (2 credits each). Treat results from a response with a non-empty `jurisdictions_failed` as partial and retry for the missing jurisdictions if you need them. In Norway, Czechia, Finland and Pennsylvania, a jurisdiction is also listed there when it has no similar name but [can't confirm that the business doesn't exist](/errors/#unconfirmed-absence). Retrying the same name doesn't change that.
+
+`jurisdictions_incomplete` lists jurisdictions that answered, but where more businesses match the name than `results` shows and none of those shown has the name you asked for. They are charged as usual. Search again with a more complete name to narrow the list.
+
+```json
+{
+  "results": [
+    {
+      "entity_name": "ACME",
+      "jurisdiction": "us-fl",
+      "entity_type": "llc",
+      "status": "active",
+      "jurisdiction_id": "L15000012345",
+      "confidence": 1
+    }
+  ],
+  "total": 1,
+  "limit": 50,
+  "offset": 0,
+  "jurisdictions_searched": ["us-fl"],
+  "jurisdictions_failed": [],
+  "jurisdictions_incomplete": [],
+  "credits_charged": 2
+}
+```
+
+An identical search within 10 minutes may return the same results as the previous one, and is charged as usual.

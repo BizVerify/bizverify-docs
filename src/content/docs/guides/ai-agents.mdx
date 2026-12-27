@@ -21,7 +21,7 @@ BizVerify serves a ready-to-use `tools` array at a public endpoint. Fetch it and
   <TabItem label="Node.js">
 ```javascript
 import OpenAI from 'openai';
-import BizVerify from '@bizverify/sdk';
+import { BizVerify } from '@bizverify/sdk';
 
 const openai = new OpenAI();
 const bv = new BizVerify({ apiKey: 'bv_live_...' });
@@ -39,7 +39,10 @@ const response = await openai.chat.completions.create({
 for (const call of response.choices[0].message.tool_calls ?? []) {
   const args = JSON.parse(call.function.arguments);
   if (call.function.name === 'verify_business') {
-    const result = await bv.verification.verify(args.entity_name, args.jurisdiction);
+    const result = await bv.verification.verify({
+      entity_name: args.entity_name,
+      jurisdiction: args.jurisdiction,
+    });
     // Send result back to the model...
   }
 }
@@ -117,20 +120,23 @@ response = client.messages.create(
 The `bizverify-agents` package provides LangChain tools with built-in execution — no manual tool call routing needed.
 
 ```bash
-pip install bizverify-agents[langchain]
+pip install "bizverify-agents[langchain]" "langchain>=1.0" langchain-openai
 ```
 
+The `langchain` package provides the agent and `langchain-openai` the model in this example. Use the integration package of your own model provider instead if you prefer. LangChain 1.0 needs Python 3.10 or later.
+
 ```python
+from langchain.agents import create_agent
 from langchain_openai import ChatOpenAI
-from langgraph.prebuilt import create_react_agent
 from bizverify_agents.langchain import BizVerifyTools
 
 tools = BizVerifyTools(api_key="bv_live_...").get_tools()
-agent = create_react_agent(ChatOpenAI(model="gpt-4o"), tools)
+agent = create_agent(ChatOpenAI(model="gpt-4o"), tools)
 
 result = agent.invoke({
     "messages": [{"role": "user", "content": "Is Acme Inc registered in Florida?"}]
 })
+print(result["messages"][-1].content)
 ```
 
 Or use the `BIZVERIFY_API_KEY` environment variable:
@@ -193,13 +199,15 @@ All integrations expose the same 9 tools:
 | `search_entities` | Yes | 2/jurisdiction | Search entities by name |
 | `check_job_status` | Yes | Free | Check async job status |
 | `get_entity` | Yes | Free | Get cached entity details |
-| `get_entity_history` | Yes | 5 | Get verification history |
+| `get_entity_history` | Yes | 5 | Get verification history (default 50 snapshots) |
 | `get_account` | Yes | Free | View account info and credits |
 | `purchase_credits` | Yes | N/A | Purchase credits via Stripe |
 
+In the `bizverify-agents` LangChain and CrewAI tools, `list_jurisdictions` also notes the jurisdictions where a verification whose result isn't already on record arrives as an async job (`capabilities.alwaysAsync`).
+
 ## Authentication
 
-All tool integrations use **API key** authentication. Get a key at [bizverify.co](https://bizverify.co) — 50 free credits on signup.
+All tool integrations use **API key** authentication. Get a key at [bizverify.co](https://bizverify.co) — 50 free credits when you verify your email.
 
 - **OpenAI / Anthropic:** You handle auth in your tool execution code using a BizVerify SDK
 - **LangChain / CrewAI:** Pass `api_key=` or set `BIZVERIFY_API_KEY` env var

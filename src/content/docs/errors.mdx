@@ -23,7 +23,9 @@ All API errors return a consistent JSON structure:
 | `code` | string | Machine-readable error code (use this for programmatic handling) |
 | `message` | string | Human-readable description |
 | `details` | object? | Additional context (varies by error) |
-| `suggestion` | string? | Actionable hint for resolving the error |
+| `suggestion` | string? | Actionable hint for resolving the error. Present on most errors, omitted when there is nothing useful to add. Log it and, for agents and UIs, surface it to the user. |
+
+`code` is stable and safe to branch on. `message` and `suggestion` are written for humans and may be reworded over time, so don't match on their text. The shape is the same on every REST endpoint, and the SDK error types expose the same fields. [MCP tools](/mcp/setup/) report errors as text instead, with `isError: true`: `Error [CODE]: message`, followed by the suggestion when there is one.
 
 ## Error codes
 
@@ -34,10 +36,11 @@ All API errors return a consistent JSON structure:
 | `UNAUTHORIZED` | 401 | Missing or invalid authentication |
 | `INVALID_API_KEY` | 401 | API key not found or malformed |
 | `API_KEY_REVOKED` | 401 | API key has been revoked |
-| `INVALID_CREDENTIALS` | 401 | Wrong password (legacy auth) |
+| `INVALID_CREDENTIALS` | 401 | The current password you supplied is incorrect (password change, account deletion) |
 | `EMAIL_NOT_VERIFIED` | 403 | Email must be verified before using paid endpoints |
+| `AUTHENTICATION_REQUIRED` | MCP only | The MCP tool needs a signed-in user or an API key |
 | `INSUFFICIENT_SCOPE` | 403 | OAuth token lacks required scope |
-| `FORBIDDEN` | 403 | Action not permitted |
+| `FORBIDDEN` | 403 | Action not permitted. Also returned when an OAuth access token calls an endpoint that requires an API key (`POST /v1/account/keys`, `PATCH /v1/account`, `POST /v1/account/email/verify`): `This operation requires API key authentication` |
 | `ACCOUNT_DELETED` | 403 | Account has been deleted |
 | `ACCOUNT_DISABLED` | 403 | Account has been disabled by admin |
 
@@ -47,46 +50,71 @@ All API errors return a consistent JSON structure:
 |------|------|-------------|
 | `INSUFFICIENT_CREDITS` | 402 | Not enough credits for this operation |
 | `PAYMENT_FAILED` | 402 | Payment processing failed |
+| `PAYMENTS_UNAVAILABLE` | 503 | Checkout is temporarily unavailable, so no checkout session was created and you were not charged. Returned by `POST /v1/billing/purchase` and MCP `purchase_credits`. Try again later |
 
 ### Validation errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `VALIDATION_ERROR` | 400 | Request body, query, or path params failed validation |
-| `JURISDICTION_NOT_SUPPORTED` | 400 | Jurisdiction code is not recognized or not active |
-| `TOO_MANY_JURISDICTIONS` | 400 | Search requested too many jurisdictions |
-| `INVALID_VERIFICATION_CODE` | 400 | OTP code is incorrect |
-| `VERIFICATION_CODE_EXPIRED` | 400 | OTP code has expired (15-minute window) |
+| `VALIDATION_ERROR` | 400 | Request body, query, or path params failed validation. Includes a malformed (non-UUID) job, entity or key ID, and an `entity_name` / `query` with no letter or digit (`… must contain at least one letter or digit`) on `POST /v1/verify`, `POST /v1/search`, the free checker `POST /v1/checker` and the MCP tools. Validation runs before authentication and before any charge |
+| `JURISDICTION_NOT_SUPPORTED` | 400 | Jurisdiction code is not recognized, not active, or [temporarily unavailable](/coverage/#availability). No credits are charged |
+| `INVALID_JURISDICTION` | MCP only | An MCP tool could not resolve the jurisdiction you named. The message suggests close codes. No credits are charged |
+| `INVALID_VERIFICATION_CODE` | 400 | OTP code is incorrect, already used, no longer redeemable after too many wrong guesses, sent to an address the account no longer has, or refused during a temporary cooldown after repeated wrong codes. Request a new code. |
+| `VERIFICATION_CODE_EXPIRED` | 400 | OTP code has expired (15-minute window). Request a new one. |
 | `TERMS_NOT_ACCEPTED` | 422 | Must accept terms of service |
+
+### Verification errors
+
+These codes answer a `POST /v1/verify` request. A failed [async job](/guides/async-jobs/) carries the same codes in `error_code`. Only `ENTITY_NOT_FOUND` means that the business isn't registered.
+
+| Code | HTTP | Description | Charged? | Retry? |
+|------|------|-------------|----------|--------|
+| `ENTITY_NOT_FOUND` | 404 | The lookup completed and the business isn't on record in that jurisdiction | Yes, [a confirmed no-match is a result](/guides/billing/#a-confirmed-no-match-is-billed) | No. Check the [name](#name-matching) or the jurisdiction |
+| `TOO_MANY_MATCHES` | 422 | Too many businesses match the name to identify one with confidence | No, refunded | Not with the same name. Use the full legal name, including its suffix |
+| `ABSENCE_UNCONFIRMED` | 422 | No match, but the available records can't prove that the business doesn't exist. See [Unconfirmed absence](#unconfirmed-absence) | No, refunded | Not with the same name. Check the exact legal name, or list similar names with `POST /v1/search` |
+| `RECORD_DETAILS_UNAVAILABLE` | 422 | The business has no detailed record, so a deep verification can't be completed. See [Record details unavailable](#record-details-unavailable) | No, refunded | Not at the deep level. Request a quick verification |
+| `DATA_SOURCE_UNAVAILABLE` | 503 | The official data source is temporarily unavailable | No, refunded | Yes, after `Retry-After` when the response has one. See [Data source unavailable](#data-source-unavailable) |
+| `DATA_SOURCE_TIMEOUT` | 504 | The official data source did not respond in time | No, refunded | Yes, later |
+| `IDEMPOTENCY_CONFLICT` | 409 | A request with the same `Idempotency-Key` is still being processed | No, only the original request is | Yes. Wait, then retry with the same key to receive the original response |
+| `IDEMPOTENCY_KEY_REUSED` | 422 | The `Idempotency-Key` was already used with a different request body | No | Not with this key. Use a new key for each distinct request |
+
+A refunded error releases the `Idempotency-Key`, so you can use it again, with the same request or a corrected one.
+
+On a failed job, `error_code` can also be `INTERNAL_ERROR`. In rare cases it is `JOB_SUPERSEDED`: a duplicate request that was refunded because the same verification was already running. Its response carried the ID of the running job, so the duplicate's own ID appears only in `GET /v1/account/data-export` and, as the `referenceId` of its refund, in `GET /v1/billing`. `error_code` is `null` for jobs that failed before error codes were recorded. Treat a code you don't know as a general failure.
+
+`POST /v1/search` doesn't return `TOO_MANY_MATCHES`, `ABSENCE_UNCONFIRMED` or the `DATA_SOURCE_*` codes. It answers `200` and lists the affected jurisdictions in [`jurisdictions_failed` or `jurisdictions_incomplete`](/guides/async-jobs/#search).
 
 ### Not found errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `NOT_FOUND` | 404 | Generic resource not found |
-| `ENTITY_NOT_FOUND` | 404 | Entity ID does not exist |
+| `NOT_FOUND` | 404 | Resource or route not found (unknown routes use the same error envelope) |
+| `ENTITY_NOT_FOUND` | 404 | On `GET /v1/entity/:id` and its history: the entity ID does not exist, not charged. On `POST /v1/verify`: see [Verification errors](#verification-errors) |
 | `JOB_NOT_FOUND` | 404 | Job ID does not exist |
 
 ### Rate limiting
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests — check `details.retry_after_seconds` |
+| `RATE_LIMIT_EXCEEDED` | 429 | Too many requests. Wait `details.retry_after_seconds` (also sent as the `Retry-After` header) before retrying. Also returned when too many verification codes are requested for one email address, for more than 10 checkout sessions per hour, and for more than 5 password attempts per 15 minutes. No credits are charged. See [Rate Limits](/guides/rate-limits/). |
+| `FREE_TIER_CAPACITY` | 429 | The free [`/v1/checker`](https://api.bizverify.co/reference) endpoint is momentarily at capacity. Retry after `details.retry_after_seconds` (about 5 seconds), or use an API key to avoid the free-tier ceiling. This is not a limit on your account. |
 
 ### Conflict errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `EMAIL_ALREADY_EXISTS` | 409 | Email is already registered |
+| `EMAIL_ALREADY_EXISTS` | 409 | The address is already used by another account (returned when confirming an [email change](/authentication/#change-your-email)) |
 | `ALREADY_REFUNDED` | 409 | Job has already been refunded |
+
+For `IDEMPOTENCY_CONFLICT`, see [Verification errors](#verification-errors).
 
 ### Server errors
 
 | Code | HTTP | Description |
 |------|------|-------------|
-| `DATA_SOURCE_UNAVAILABLE` | 503 | The official data source is temporarily unavailable |
-| `DATA_SOURCE_TIMEOUT` | 504 | The official data source did not respond in time |
-| `INTERNAL_ERROR` | 500 | Unexpected server error |
+| `INTERNAL_ERROR` | 500 | Unexpected server error. Retry later, and contact support if it persists |
+
+`503` and `504` codes are listed where they apply: `DATA_SOURCE_UNAVAILABLE` and `DATA_SOURCE_TIMEOUT` under [Verification errors](#verification-errors), `PAYMENTS_UNAVAILABLE` under [Billing errors](#billing-errors).
 
 ## Example error responses
 
@@ -108,16 +136,188 @@ All API errors return a consistent JSON structure:
 
 ### Invalid jurisdiction
 
+Returned for codes that are unknown or not currently active. `details.suggestions` lists close, valid codes when there are any. Check [Coverage](/coverage/) for what is available. No credits are charged.
+
 ```json
 {
   "error": {
     "code": "JURISDICTION_NOT_SUPPORTED",
-    "message": "Jurisdiction 'us-ca' is not supported.",
+    "message": "Jurisdiction 'us-me' is not supported",
     "details": {
-      "provided": "us-ca",
-      "suggestions": ["us-co", "us-ct"]
+      "provided": "us-me",
+      "suggestions": ["us-de", "us-ma", "us-mn"]
     },
     "suggestion": "Use GET /v1/jurisdictions for valid codes or GET /v1/config for the full list."
+  }
+}
+```
+
+An active jurisdiction can also be [temporarily unavailable](/coverage/#availability) for a while. It returns the same code with a different message, for example:
+
+```json
+{
+  "error": {
+    "code": "JURISDICTION_NOT_SUPPORTED",
+    "message": "Jurisdiction 'us-or' is temporarily unavailable",
+    "details": {
+      "provided": "us-or"
+    },
+    "suggestion": "Try again later. GET /v1/config lists the jurisdictions available right now."
+  }
+}
+```
+
+Handle both the same way: don't retry immediately, and read `GET /v1/jurisdictions` (`active`) to see what is available.
+
+### Name matching
+
+`POST /v1/verify` returns a business only when it has the name you asked for. These differences don't matter:
+
+- upper and lower case, accents, punctuation, and whether two words are written together ("Word Smith" and "WordSmith")
+- "&" or "and", and "The" at the start or the end of the name ("The Acme Company" and "ACME COMPANY THE")
+- dots in a degree: "Jane Roe PhD LLC" and "JANE ROE, PH.D., LLC"
+- how the legal form is written, or whether you give it: "Acme", "Acme, L.L.C." and "ACME LLC" are the same name. Initials before the legal form belong to the name, so "Acme" is not "ACME PA, LLC", but "Acme PA" is
+
+When several businesses fit, the one spelled exactly as you wrote it comes first.
+
+Any other difference makes it another business: a letter, a number, a plural, a symbol such as "+" or "#", or an abbreviated word such as "Intl". "P & A Corporation" is not "Panda Corporation" either. A misspelled name is therefore not found.
+
+A conflicting legal form makes it another business too, such as "Acme Inc" for "ACME LLC". When a name ends in two forms, the last one counts: "Harbor LP" is not "HARBOR LP, LLC". The type of business on record counts as well, where it is available: "Acme LLC" is not "ACME", a nonprofit, or "ACME LTD", a corporation.
+
+In Alabama, Finland, Missouri and Slovakia, a company is also found by its exact former name, unless another company has that name now. An acronym alone does not identify a company: send the full legal name. A name that is only reserved or registered, without a business behind it, is not returned.
+
+Some US registers, such as Oregon and Minnesota, also list assumed business names. An assumed name is returned only when no company has that name and the name you send has no legal form such as "LLC" that the assumed name lacks. It shows that somebody trades under the name, not that a company of that name exists.
+
+When the lookup found a similar name, the response includes the closest one, in `message` and in `details.best_match`. If that is the business you mean, verify it by that name:
+
+```json
+{
+  "error": {
+    "code": "ENTITY_NOT_FOUND",
+    "message": "No matching entity found. The closest registered name found is \"HARBOR LANE TRADING LLC\".",
+    "details": {
+      "entity_name": "Harbour Lane Trading LLC",
+      "jurisdiction": "us-co",
+      "best_match": "HARBOR LANE TRADING LLC",
+      "confidence": 0.74
+    },
+    "suggestion": "If the closest name is the business you mean, verify it by that name. Otherwise check the legal name as registered, or use POST /v1/search to list similar names."
+  }
+}
+```
+
+`ABSENCE_UNCONFIRMED` and `TOO_MANY_MATCHES` include the closest name in the same way. A failed job has it in its `error` text. Without `details.best_match`, no similar name was found. Don't switch to the closest name automatically: it can be a different company.
+
+### Unconfirmed absence
+
+In some jurisdictions the available records don't cover every business. They may leave out companies that have ended, very new ones, or some kinds of business. When no business has that name there, "not found" would claim too much, so the response is `422 ABSENCE_UNCONFIRMED` and the credits are refunded.
+
+```json
+{
+  "error": {
+    "code": "ABSENCE_UNCONFIRMED",
+    "message": "No current registration matches this name, but that does not prove the business never existed: ended or uncovered registrations may be missing from the available records. The closest registered name found is \"NORDLYS HANDEL AS\".",
+    "details": {
+      "jurisdiction": "no",
+      "best_match": "NORDLYS HANDEL AS",
+      "confidence": 0.7
+    },
+    "suggestion": "Check the exact legal name, or use POST /v1/search to list similar names. Retrying the same name will not change the result."
+  }
+}
+```
+
+`ABSENCE_UNCONFIRMED` also answers a request with an `entity_type` when the name belongs to a business of another type. This can happen in every jurisdiction. The `message` names the business and its type:
+
+```json
+{
+  "error": {
+    "code": "ABSENCE_UNCONFIRMED",
+    "message": "\"HARBOR LANE\" is registered with the entity type \"nonprofit\", not \"llc\".",
+    "details": {
+      "entity_name": "Harbor Lane",
+      "jurisdiction": "us-co",
+      "best_match": "HARBOR LANE",
+      "confidence": 1
+    },
+    "suggestion": "If that is the business you mean, send the request with entity_type \"nonprofit\" or without entity_type. Repeating the same request will not change the result."
+  }
+}
+```
+
+Without a match on the name, it can occur in these jurisdictions:
+
+- **Norway (`no`) and Pennsylvania (`us-pa`):** for every name without a match.
+- **Czechia (`cz`):** for every name without a match, unless too many businesses match to review them all. That returns `TOO_MANY_MATCHES`.
+- **Finland (`fi`):** when the request doesn't show that you mean a company. If you send `entity_type`, any value other than `llc`, `corporation`, `lp`, `llp` or `general_partnership` can return it. Without `entity_type`, a name without a company form such as "Oy", "Oyj" or "Ky" can return it.
+
+Show it to your users as "could not be confirmed", not as "not registered". A search in these jurisdictions that finds nothing lists the jurisdiction in `jurisdictions_failed` and doesn't charge for it.
+
+### Record details unavailable
+
+Deep verification needs a detailed record of the business. Some businesses in Texas (`us-tx`) don't have one with the state, so a deep verification returns `422 RECORD_DETAILS_UNAVAILABLE` and the credits are refunded. The business is on record: request a quick verification to confirm it.
+
+```json
+{
+  "error": {
+    "code": "RECORD_DETAILS_UNAVAILABLE",
+    "message": "Texas has no detailed record for this business, so a deep verification cannot be completed. A quick verification can confirm that it exists.",
+    "details": {
+      "jurisdiction": "us-tx"
+    },
+    "suggestion": "Request a quick verification instead. Retrying the deep verification will not change the result."
+  }
+}
+```
+
+### Too many matches
+
+```json
+{
+  "error": {
+    "code": "TOO_MANY_MATCHES",
+    "message": "Too many businesses match this name to identify one with confidence. The closest registered name found is \"SUMMIT HOLDINGS II LLC\". Try again with the full legal name as registered, including its legal form.",
+    "details": {
+      "best_match": "SUMMIT HOLDINGS II LLC",
+      "confidence": 0.72
+    }
+  }
+}
+```
+
+### Data source unavailable
+
+When recent lookups in a jurisdiction have been failing, the API answers at once and says when to try again. `details.retry_after_seconds` and the `Retry-After` header carry the same number of seconds.
+
+```http
+HTTP/1.1 503 Service Unavailable
+Retry-After: 45
+```
+
+```json
+{
+  "error": {
+    "code": "DATA_SOURCE_UNAVAILABLE",
+    "message": "Verification could not be completed: the data source is temporarily unavailable.",
+    "details": {
+      "jurisdiction": "us-or",
+      "retry_after_seconds": 45
+    },
+    "suggestion": "You were not charged. Try again in about 45 seconds."
+  }
+}
+```
+
+Other `503` responses have no `Retry-After` header. Use your own backoff for those.
+
+### Idempotency key reused
+
+```json
+{
+  "error": {
+    "code": "IDEMPOTENCY_KEY_REUSED",
+    "message": "This Idempotency-Key was already used with different request parameters.",
+    "suggestion": "Use a new Idempotency-Key for each distinct request, and reuse a key only to retry the same request."
   }
 }
 ```
@@ -132,18 +332,29 @@ All API errors return a consistent JSON structure:
     "details": {
       "retry_after_seconds": 45
     },
-    "suggestion": "Retry after 45 seconds. Check X-RateLimit-Reset header for exact reset time."
+    "suggestion": "Retry after 45 seconds (the Retry-After response header carries the same value)."
   }
 }
 ```
 
 ### Validation error
 
+`details` is an array describing each invalid field. Its exact contents come from the schema validator and may vary, so use `code` for logic and `details` for display.
+
 ```json
 {
   "error": {
     "code": "VALIDATION_ERROR",
-    "message": "body/entity_name: Required",
+    "message": "Request validation failed",
+    "details": [
+      {
+        "keyword": "invalid_type",
+        "instancePath": "/entity_name",
+        "schemaPath": "#/entity_name/invalid_type",
+        "message": "Invalid input: expected string, received undefined",
+        "params": { "expected": "string" }
+      }
+    ],
     "suggestion": "Check the request body, query parameters, or path parameters against the API schema at GET /reference."
   }
 }

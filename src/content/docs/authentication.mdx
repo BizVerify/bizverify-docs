@@ -15,7 +15,7 @@ curl -X POST https://api.bizverify.co/v1/auth/request-access \
   -d '{"email": "you@company.com", "accept_terms": true}'
 ```
 
-A 6-digit verification code is sent to your email (valid for 15 minutes). If the email is new, an account is created with 50 free credits.
+A 6-digit verification code is sent to your email (valid for 15 minutes). If the email is new, an account is created. Your 50 free credits are added when you verify the code in the next step.
 
 ### 2. Verify and get your key
 
@@ -31,6 +31,12 @@ The `label` is optional — if omitted, a label like `key-1712000000` is generat
 The full API key is returned only once. Store it securely.
 :::
 
+:::note
+The first time an address is verified, any API keys and OAuth tokens that were issued for the account **before** that verification are revoked. Only credentials issued after you prove ownership of the mailbox stay valid, so nobody can hold a working credential for an address they never verified. On an account that is already verified, `verify-access` simply issues an additional key and leaves existing keys alone.
+:::
+
+Requesting a code is limited per email address, and repeated wrong codes trigger a temporary cooldown. See [Rate Limits](/guides/rate-limits/#sign-in-code-limits).
+
 ## Using your API key
 
 Include the key in the `X-API-Key` header on every request:
@@ -43,6 +49,8 @@ curl https://api.bizverify.co/v1/account \
 ## Key management
 
 ### Create additional keys
+
+Creating a key requires an API key. An OAuth access token gets `403 FORBIDDEN`, whatever its scopes, so a token granted to an MCP client can never mint long-lived credentials.
 
 ```bash
 curl -X POST https://api.bizverify.co/v1/account/keys \
@@ -65,13 +73,83 @@ The `api_keys` array in the response shows each key's `id`, `label`, `prefix` (f
 ### Revoke a key
 
 ```bash
-curl -X DELETE https://api.bizverify.co/v1/account/keys/key_xyz \
+curl -X DELETE https://api.bizverify.co/v1/account/keys/7d9e4a52-1c3b-4f86-8a20-5b6c7d8e9f01 \
   -H "X-API-Key: bv_live_abc123..."
 ```
 
 :::note
 You cannot revoke the API key you're currently using to authenticate. Use a different key to revoke it.
 :::
+
+## Account and email
+
+`GET /v1/account` returns your account: `email`, `email_verified`, `pending_email`, `plan`, `credit_balance`, `api_keys` and `created_at`.
+
+### Change your email
+
+Changing the account email is a two-step process, so an account can never be pointed at a mailbox its owner can't read. Both steps require an API key; an OAuth access token gets `403 FORBIDDEN`.
+
+1. **Request the change.** Your current email stays active while the change is pending.
+
+   ```bash
+   curl -X PATCH https://api.bizverify.co/v1/account \
+     -H "Content-Type: application/json" \
+     -H "X-API-Key: bv_live_abc123..." \
+     -d '{"email": "new-address@company.com"}'
+   ```
+
+   A 6-digit code is sent to the **new** address. The response is the updated account, with the requested address in `pending_email`. The **current** address receives a notice that a change was requested; the notice doesn't contain the new address.
+
+2. **Confirm with the code.**
+
+   ```bash
+   curl -X POST https://api.bizverify.co/v1/account/email/verify \
+     -H "Content-Type: application/json" \
+     -H "X-API-Key: bv_live_abc123..." \
+     -d '{"code": "123456"}'
+   ```
+
+   On success the new address becomes `email`, is marked verified, and `pending_email` returns to `null`. The previous address receives a notice that the change completed, and every other outstanding verification code for the account stops working.
+
+Requesting another change replaces the pending address. A code sent to an address the account no longer has is refused with `INVALID_VERIFICATION_CODE`. Email changes are limited per account and per network (`429 RATE_LIMIT_EXCEEDED` with `Retry-After`). Errors you may see: `400 VALIDATION_ERROR` if the new address equals the current one or no change is pending, `400 INVALID_VERIFICATION_CODE` / `VERIFICATION_CODE_EXPIRED` for a bad or expired code, `409 EMAIL_ALREADY_EXISTS` if another account already uses the address, and `429 RATE_LIMIT_EXCEEDED` if too many codes were requested. See [Error Codes](/errors/).
+
+### Password attempts
+
+`PUT /v1/account/password` and `DELETE /v1/account` check your password when the account has one. Together they accept 5 attempts per 15 minutes per account, then return `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
+
+### Webhook signing secret
+
+Your account has one webhook signing secret (`whsec_...`) that signs every [webhook](/webhooks/) delivery.
+
+| Endpoint | OAuth scope | Description |
+|----------|-------------|-------------|
+| `GET /v1/account/webhook-secret` | `account:read` | Returns the secret, creating it on first use. You can read it again at any time |
+| `POST /v1/account/webhook-secret/rotate` | `account:write` | Replaces the secret. The previous one keeps signing for 24 hours. Limited to a few rotations per hour (`429` with `Retry-After` beyond that) |
+
+Both return the same shape:
+
+```json
+{
+  "secret": "whsec_abc123...",
+  "created_at": "2026-10-29T12:00:00.000Z",
+  "previous_secret_expires_at": null
+}
+```
+
+`previous_secret_expires_at` is the time the previous secret stops signing after a rotation, or `null` when no previous secret is still valid. API keys can call both endpoints. See [Your signing secret](/webhooks/#your-signing-secret) for how to verify deliveries and rotate safely.
+
+## OAuth access
+
+MCP clients and other OAuth clients authenticate with an OAuth 2.1 access token (`Authorization: Bearer`). Each token carries scopes:
+
+| Scope | Allows |
+|-------|--------|
+| `verify` | Verification, search and job status (MCP `verify_business`, `search_entities`, `check_job_status`) |
+| `account:read` | `GET /v1/account`, `GET /v1/account/usage`, `GET /v1/account/data-export`, `GET /v1/account/webhook-secret` (MCP `get_account`, `get_entity`, `get_entity_history`) |
+| `account:write` | Password change, account deletion, key revocation, webhook secret rotation |
+| `billing` | `GET /v1/billing`, `POST /v1/billing/purchase` (MCP `purchase_credits`) |
+
+A client that registers (`POST /oauth/register`) or authorizes without a `scope` gets `verify account:read billing`. `account:write` is never granted by default and must be requested explicitly; the consent screen lists what is granted. Even with `account:write`, creating API keys and changing the account email need an API key: OAuth tokens get `403 FORBIDDEN` there. API keys grant every scope.
 
 ## Credits
 

@@ -1,11 +1,15 @@
 ---
 title: Webhooks
-description: Receive real-time notifications when verification jobs complete, fail, or are refunded.
+description: Get notified when verification jobs complete, fail, or are refunded, and verify each delivery's signature.
 ---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## Overview
 
 Instead of polling `GET /v1/verify/status/:jobId`, you can provide a `webhook_url` when creating a verification request. BizVerify will `POST` to that URL when the job completes, fails, or is refunded.
+
+Webhooks are sent for **async jobs**, that is, when `POST /v1/verify` answers `202` with a `job_id` (see [Async Jobs](/guides/async-jobs/#when-jobs-are-async)). A request answered immediately with `200` already contains the result and triggers no webhook. If you rely on webhooks, still branch on the HTTP status of the original response.
 
 ## Setting up webhooks
 
@@ -22,6 +26,31 @@ curl -X POST https://api.bizverify.co/v1/verify \
   }'
 ```
 
+`webhook_url` must be a public `http://` or `https://` URL. Addresses on private, loopback, link-local or internal networks (and `localhost`) are rejected with a `400` before any credits are charged: `webhook_url is not allowed`.
+
+## Payload
+
+Every event is a JSON object with these fields:
+
+| Field | Description |
+|-------|-------------|
+| `event` | `verification.completed`, `verification.failed` or `verification.refunded` |
+| `job_id` | The job ID from the `202` response. Use it to correlate the event with your request |
+| `jurisdiction` | Jurisdiction code, e.g. `us-fl` |
+| `entity_name` | The name you submitted |
+| `status` | `completed`, `failed` or `refunded` (see below) |
+| `entity_id` | `completed` and `refunded`, when the job matched an entity. The cached entity ID, the same value as `entity_id` on [`GET /v1/verify/status/:jobId`](/guides/async-jobs/#option-1-polling). Use it with `GET /v1/entity/:id` |
+| `data` | `completed` only. The same quick or deep result object that a synchronous verify returns in `data` |
+| `error` | `failed` only. Human-readable reason. The text may change, so don't match on it |
+| `error_code` | `failed` only. Machine-readable reason, the same value as `error_code` on the job status. See [Verification errors](/errors/#verification-errors). `null` for a job that failed before error codes were recorded. Treat a code you don't know as a general failure |
+| `credits_charged` | Credits charged for the job |
+| `credits_refunded` | Whether those credits were refunded |
+| `completed_at` | ISO 8601 timestamp of the event |
+
+`status` maps to the job status as follows: `completed` and `failed` match the job's final status. `refunded` means the job's credits were refunded after the fact (see [`verification.refunded`](#verificationrefunded)); the job itself stays `completed` or `failed`. Jobs that are still `pending` or `running` send no webhook.
+
+The SDKs (0.4.0 and later) include a `WebhookEvent` type for this payload.
+
 ## Events
 
 ### `verification.completed`
@@ -31,62 +60,72 @@ Sent when a verification job finishes successfully.
 ```json
 {
   "event": "verification.completed",
-  "job_id": "job_abc123",
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
   "jurisdiction": "us-fl",
   "entity_name": "Acme Corporation",
   "status": "completed",
+  "entity_id": "a1b2c3d4-0000-4000-8000-000000000000",
   "data": {
-    "entity_name": "ACME CORPORATION",
-    "entity_type": "corporation",
+    "exists": true,
     "status": "active",
-    "jurisdiction": "us-fl",
-    "formation_date": "2015-03-12",
-    "confidence": 95
+    "good_standing": true,
+    "entity_name": "ACME CORPORATION",
+    "jurisdiction": "us-fl"
   },
   "credits_charged": 1,
   "credits_refunded": false,
-  "completed_at": "2026-04-02T12:00:00.000Z"
+  "completed_at": "2026-10-29T12:00:00.000Z"
 }
 ```
 
+This is a quick result. A deep job's `data` also includes `entity_type`, `formation_date`, `jurisdiction_id`, `registered_agent`, `officers`, `principal_address` and `filing_history_summary`. See [Verification tiers](/concepts/tiers/).
+
 ### `verification.failed`
 
-Sent when a verification job fails after all retry attempts.
+Sent when a verification job ends without a result: after all retry attempts, or straight away when a retry can't help.
 
 ```json
 {
   "event": "verification.failed",
-  "job_id": "job_abc123",
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
   "jurisdiction": "us-fl",
   "entity_name": "Acme Corporation",
   "status": "failed",
-  "error": "Data source timeout: the official source did not respond in time",
+  "error": "Verification could not be completed: the data source did not respond in time.",
+  "error_code": "DATA_SOURCE_TIMEOUT",
   "credits_charged": 1,
   "credits_refunded": true,
-  "completed_at": "2026-04-02T12:05:00.000Z"
+  "completed_at": "2026-10-29T12:05:00.000Z"
 }
 ```
 
 :::note
-Credits are automatically refunded when a job fails.
+Credits are automatically refunded when a job fails without a definite answer (`credits_refunded: true`). The exception is a confirmed no-match: with `error_code: "ENTITY_NOT_FOUND"`, the lookup completed and the business isn't on record, so `credits_refunded` is `false` and the charge stands, as with a [synchronous no-match](/guides/billing/#a-confirmed-no-match-is-billed). Always read `credits_refunded` rather than assuming. If a refund is completed after this event, a `verification.refunded` event follows.
 :::
 
 ### `verification.refunded`
 
-Sent when an admin manually refunds credits for a job.
+Sent when a job's credits are refunded after the fact, in either of two cases:
+
+- **A support refund.** BizVerify support refunds the credits for a job manually.
+- **A refund completed after a failure was reported unrefunded.** The job's `verification.failed` event said `credits_refunded: false`, and the refund was completed afterwards.
+
+The payload is the same in both cases, and the event is sent at most once per job. It carries `entity_id` when the job had matched an entity. Treat `verification.refunded` as the final word on whether a job's credits came back: if you receive it, they did, whatever an earlier event for the same job said.
 
 ```json
 {
   "event": "verification.refunded",
-  "job_id": "job_abc123",
+  "job_id": "3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10",
   "jurisdiction": "us-fl",
   "entity_name": "Acme Corporation",
   "status": "refunded",
+  "entity_id": "a1b2c3d4-0000-4000-8000-000000000000",
   "credits_charged": 1,
   "credits_refunded": true,
-  "completed_at": "2026-04-02T12:10:00.000Z"
+  "completed_at": "2026-10-29T12:10:00.000Z"
 }
 ```
+
 
 ## Delivery details
 
@@ -95,49 +134,327 @@ Sent when an admin manually refunds credits for a job.
 | Method | `POST` |
 | Content-Type | `application/json` |
 | User-Agent | `BizVerify-Webhook/1.0` |
-| Signature | `X-BizVerify-Signature` header (HMAC-SHA256) |
+| Signature | `X-BizVerify-Timestamp` and `X-BizVerify-Signature` headers. See [Verifying signatures](#verifying-signatures) |
 | Timeout | 10 seconds per attempt |
-| Retries | 3 retries (4 total attempts) |
-| Backoff | Exponential (1s, 2s, 4s) |
 | Success | Any `2xx` HTTP response |
+| Retries | Network errors, timeouts, `5xx`, `408` and `429` are retried with exponential backoff (starting at 30 seconds), for up to 8 attempts over about an hour |
+| Not retried | Any other `4xx` response |
+| Redirects | Not followed. A `3xx` response counts as a failed delivery |
+| Guarantee | At-least-once. Pending deliveries are kept across service restarts |
+
+Delivery is **at-least-once**: the same event can arrive more than once, for example when your endpoint processed a delivery but its `2xx` response was lost. Dedupe on the pair `(job_id, event)`.
+
+## Your signing secret
+
+Every delivery is signed with your account's webhook signing secret, a string that starts with `whsec_`. Read it from the API:
+
+```bash
+curl https://api.bizverify.co/v1/account/webhook-secret \
+  -H "X-API-Key: bv_live_abc123..."
+```
+
+```json
+{
+  "secret": "whsec_abc123...",
+  "created_at": "2026-10-29T12:00:00.000Z",
+  "previous_secret_expires_at": null
+}
+```
+
+The secret is created the first time you read it (or the first time you send a `webhook_url`), and you can read it again at any time. With OAuth, this endpoint needs the `account:read` scope; API keys can always call it.
+
+<Tabs syncKey="lang">
+  <TabItem label="Node.js">
+  ```ts
+  const ws = await biz.account.getWebhookSecret();
+  ws.secret;                     // 'whsec_...'
+  ws.created_at;                 // ISO timestamp
+  ws.previous_secret_expires_at; // ISO timestamp, or null
+  ```
+  </TabItem>
+  <TabItem label="Python">
+  ```python
+  ws = client.account.get_webhook_secret()  # also available on the async client
+  print(ws.secret, ws.created_at, ws.previous_secret_expires_at)
+  ```
+  </TabItem>
+  <TabItem label="Go">
+  ```go
+  ws, err := client.Account.GetWebhookSecret(ctx)
+  if err != nil {
+      log.Fatal(err)
+  }
+  fmt.Println(ws.Secret, ws.CreatedAt) // ws.PreviousSecretExpiresAt is a *string, nil when none
+  ```
+  </TabItem>
+</Tabs>
+
+Store the secret like any other credential, for example in an environment variable on the server that receives webhooks.
+
+### Rotating the secret
+
+If the secret leaks, or as routine hygiene, rotate it:
+
+```bash
+curl -X POST https://api.bizverify.co/v1/account/webhook-secret/rotate \
+  -H "X-API-Key: bv_live_abc123..."
+```
+
+```json
+{
+  "secret": "whsec_def456...",
+  "created_at": "2026-10-29T15:00:00.000Z",
+  "previous_secret_expires_at": "2026-10-30T15:00:00.000Z"
+}
+```
+
+- The new secret signs every delivery from then on, including retries of earlier events.
+- The previous secret **keeps signing alongside it for 24 hours**, until `previous_secret_expires_at`. Deploy the new secret to your receiver within that window and no delivery fails verification during the switch.
+- Rotating again within those 24 hours retires the older secret immediately. Only one previous secret is valid at a time.
+- Rotation is limited to a few per hour. Going over returns `429 RATE_LIMIT_EXCEEDED` with a `Retry-After` header.
+- With OAuth, rotation needs the `account:write` scope.
+
+The SDKs expose this as `biz.account.rotateWebhookSecret()` (Node.js), `client.account.rotate_webhook_secret()` (Python) and `client.Account.RotateWebhookSecret(ctx)` (Go). Each returns the same secret object as above. Over the rotation limit, each SDK raises its `RateLimitError`, with the wait in seconds in `retryAfter` (Node.js), `retry_after` (Python) or `RetryAfter` (Go).
 
 ## Verifying signatures
 
-Every webhook delivery includes an `X-BizVerify-Signature` header containing an HMAC-SHA256 signature of the request body. Use this to verify that the request came from BizVerify and hasn't been tampered with.
+Each delivery carries two headers:
 
-The header format is `sha256=<hex-encoded-signature>`.
-
-```javascript
-import { createHmac, timingSafeEqual } from 'node:crypto';
-
-function verifyWebhookSignature(body, signature, secret) {
-  const expected = 'sha256=' + createHmac('sha256', secret)
-    .update(body)
-    .digest('hex');
-  return timingSafeEqual(Buffer.from(signature), Buffer.from(expected));
-}
-
-// In your webhook handler:
-app.post('/webhooks/bizverify', (req, res) => {
-  const signature = req.headers['x-bizverify-signature'];
-  if (!signature || !verifyWebhookSignature(req.rawBody, signature, process.env.WEBHOOK_SECRET)) {
-    return res.status(401).send('Invalid signature');
-  }
-
-  // Process the webhook payload
-  const event = req.body;
-  console.log(`Received ${event.event} for job ${event.job_id}`);
-  res.status(200).send('OK');
-});
+```
+X-BizVerify-Timestamp: 1793275200
+X-BizVerify-Signature: v1=5f2b9c...e81a
 ```
 
-:::tip
-Your webhook secret is available in your BizVerify dashboard. Use `timingSafeEqual` (not `===`) to prevent timing attacks.
+- `X-BizVerify-Timestamp` is the unix time, in seconds, at which this attempt was signed. Every attempt, including a retry hours later, gets a fresh timestamp and signature.
+- `X-BizVerify-Signature` is a comma-separated list of `v1=<hex>` values. Each is the hex-encoded HMAC-SHA256 of the string `<timestamp>.<raw body>`, keyed with a signing secret. Normally there is one value. During the 24 hours after a rotation there are two: the current secret's signature first, then the previous secret's.
+
+To verify a delivery:
+
+1. Read the **raw request body** exactly as received, before any JSON parsing. Re-serializing parsed JSON changes the bytes and breaks the signature.
+2. Reject the delivery if the timestamp is more than **5 minutes** (300 seconds) from your clock. This stops a captured delivery from being replayed later.
+3. Compute HMAC-SHA256 over `<X-BizVerify-Timestamp>.<raw body>`, using the **whole secret string, `whsec_` prefix included**, as the key. Hex-encode the result.
+4. Compare it with **each** `v1=` value using a constant-time comparison. Accept the delivery if any value matches. Ignore values with any other scheme (for example a future `v2=`).
+
+Respond with a non-`2xx` status (for example `401`) when verification fails.
+
+### With the SDKs
+
+The SDKs (0.3.0 and later) include a helper that performs all four steps. Pass it the **raw request body**, exactly as received, both header values and your secret. Parsing the JSON and serializing it again changes the bytes, and the signature will not match. Each helper accepts a delivery when any `v1` value matches, ignores unknown schemes, and compares in constant time.
+
+<Tabs syncKey="lang">
+  <TabItem label="Node.js">
+  ```ts
+  import express from 'express';
+  import {
+    verifyWebhookSignature,
+    WEBHOOK_SIGNATURE_HEADER, // 'X-BizVerify-Signature'
+    WEBHOOK_TIMESTAMP_HEADER, // 'X-BizVerify-Timestamp'
+  } from '@bizverify/sdk';
+
+  const app = express();
+
+  // express.raw keeps the body as a Buffer: verify against the raw bytes, not parsed JSON.
+  app.post('/webhooks/bizverify', express.raw({ type: 'application/json' }), (req, res) => {
+    const valid = verifyWebhookSignature({
+      payload: req.body, // raw body: string, Buffer or Uint8Array
+      signature: req.header(WEBHOOK_SIGNATURE_HEADER) ?? '',
+      timestamp: req.header(WEBHOOK_TIMESTAMP_HEADER) ?? '',
+      secret: process.env.BIZVERIFY_WEBHOOK_SECRET!,
+      // toleranceSeconds: 300, // default (DEFAULT_WEBHOOK_TOLERANCE_SECONDS)
+    });
+    if (!valid) return res.status(401).send('Invalid signature');
+
+    const event = JSON.parse(req.body.toString('utf8'));
+    // Deliveries are at-least-once: dedupe on (event.job_id, event.event).
+    console.log(`Received ${event.event} for job ${event.job_id}`);
+    res.status(200).send('OK');
+  });
+  ```
+
+  `verifyWebhookSignature({ payload, signature, timestamp, secret, toleranceSeconds?, now? })` returns a `boolean`. `now` (milliseconds) overrides the clock, for tests.
+  </TabItem>
+  <TabItem label="Python">
+  ```python
+  import json
+  import os
+
+  from flask import Flask, request
+
+  from bizverify import verify_webhook_signature
+
+  app = Flask(__name__)
+
+  @app.post("/webhooks/bizverify")
+  def bizverify_webhook():
+      raw_body = request.get_data()  # raw body bytes: verify these, not parsed JSON
+      if not verify_webhook_signature(
+          payload=raw_body,
+          signature=request.headers.get("X-BizVerify-Signature", ""),
+          timestamp=request.headers.get("X-BizVerify-Timestamp", ""),
+          secret=os.environ["BIZVERIFY_WEBHOOK_SECRET"],
+          # tolerance_seconds=300,  # default
+      ):
+          return "Invalid signature", 401
+
+      event = json.loads(raw_body)
+      # Deliveries are at-least-once: dedupe on (event["job_id"], event["event"]).
+      print(f"Received {event['event']} for job {event['job_id']}")
+      return "OK", 200
+  ```
+
+  `verify_webhook_signature(payload, signature, timestamp, secret, tolerance_seconds=300, now=None)` returns a `bool`. `payload` is `bytes` or `str`; `now` (unix seconds) overrides the clock, for tests.
+  </TabItem>
+  <TabItem label="Go">
+  ```go
+  import (
+      "encoding/json"
+      "io"
+      "net/http"
+      "os"
+
+      bv "github.com/bizverify/bizverify-go"
+  )
+
+  func bizverifyWebhook(w http.ResponseWriter, r *http.Request) {
+      body, err := io.ReadAll(r.Body) // raw body bytes: verify these, not re-encoded JSON
+      if err != nil {
+          http.Error(w, "bad request", http.StatusBadRequest)
+          return
+      }
+      err = bv.VerifyWebhookSignature(
+          body,
+          r.Header.Get(bv.WebhookSignatureHeader),
+          r.Header.Get(bv.WebhookTimestampHeader),
+          os.Getenv("BIZVERIFY_WEBHOOK_SECRET"),
+          // bv.WithTolerance(5*time.Minute), // default: bv.DefaultWebhookTolerance
+      )
+      if err != nil { // bv.ErrWebhookMalformedHeader, bv.ErrWebhookTimestampExpired or bv.ErrWebhookNoMatchingSignature
+          http.Error(w, "invalid signature", http.StatusUnauthorized)
+          return
+      }
+
+      var event struct {
+          Event    string `json:"event"`
+          JobID    string `json:"job_id"`
+          EntityID string `json:"entity_id"`
+      }
+      _ = json.Unmarshal(body, &event)
+      // Deliveries are at-least-once: dedupe on (event.JobID, event.Event).
+      w.WriteHeader(http.StatusOK)
+  }
+  ```
+
+  `VerifyWebhookSignature(payload []byte, signature, timestamp, secret string, opts ...WebhookVerifyOption) error` returns `nil` for a valid delivery. Options: `WithTolerance(time.Duration)` and `WithClock(func() time.Time)`. Use `errors.Is` with the sentinel errors to tell the failures apart.
+  </TabItem>
+</Tabs>
+
+### Without an SDK
+
+The check is a few lines with the standard library. As with the SDK helpers, pass the raw request body.
+
+<Tabs syncKey="lang">
+  <TabItem label="Node.js">
+  ```js
+  import { createHmac, timingSafeEqual } from 'node:crypto';
+
+  // rawBody: the request body (Buffer or string) exactly as received, before any JSON parsing.
+  export function verifyBizVerifySignature(rawBody, signatureHeader, timestampHeader, secret, toleranceSeconds = 300) {
+    if (!signatureHeader || !/^\d+$/.test(timestampHeader ?? '')) return false;
+    const now = Math.floor(Date.now() / 1000);
+    if (Math.abs(now - Number(timestampHeader)) > toleranceSeconds) return false;
+
+    const expected = Buffer.from(
+      createHmac('sha256', secret).update(`${timestampHeader}.`).update(rawBody).digest('hex'),
+    );
+    let matched = false;
+    for (const element of signatureHeader.split(',')) {
+      const [scheme, value] = element.trim().split('=', 2);
+      if (scheme !== 'v1' || !value) continue;
+      const candidate = Buffer.from(value);
+      if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) matched = true;
+    }
+    return matched;
+  }
+  ```
+  </TabItem>
+  <TabItem label="Python">
+  ```python
+  import hashlib
+  import hmac
+  import time
+
+  # raw_body: the request body bytes exactly as received, before any JSON parsing.
+  def verify_bizverify_signature(raw_body: bytes, signature_header: str | None,
+                                 timestamp_header: str | None, secret: str,
+                                 tolerance_seconds: int = 300) -> bool:
+      if not signature_header or not timestamp_header:
+          return False
+      if not (timestamp_header.isascii() and timestamp_header.isdigit()):
+          return False
+      if abs(time.time() - int(timestamp_header)) > tolerance_seconds:
+          return False
+
+      signed = timestamp_header.encode() + b"." + raw_body
+      expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
+      matched = False
+      for element in signature_header.split(","):
+          scheme, _, value = element.strip().partition("=")
+          if scheme == "v1" and hmac.compare_digest(value, expected):
+              matched = True
+      return matched
+  ```
+  </TabItem>
+  <TabItem label="Go">
+  ```go
+  import (
+      "crypto/hmac"
+      "crypto/sha256"
+      "encoding/hex"
+      "strconv"
+      "strings"
+      "time"
+  )
+
+  // rawBody: the request body bytes exactly as received, before any JSON decoding.
+  func verifyBizVerifySignature(rawBody []byte, signatureHeader, timestampHeader, secret string) bool {
+      ts, err := strconv.ParseInt(timestampHeader, 10, 64)
+      if err != nil || signatureHeader == "" {
+          return false
+      }
+      if d := time.Now().Unix() - ts; d > 300 || d < -300 {
+          return false
+      }
+
+      mac := hmac.New(sha256.New, []byte(secret))
+      mac.Write([]byte(timestampHeader + "."))
+      mac.Write(rawBody)
+      expected := []byte(hex.EncodeToString(mac.Sum(nil)))
+
+      matched := false
+      for _, element := range strings.Split(signatureHeader, ",") {
+          scheme, value, ok := strings.Cut(strings.TrimSpace(element), "=")
+          if ok && scheme == "v1" && hmac.Equal([]byte(value), expected) {
+              matched = true
+          }
+      }
+      return matched
+  }
+  ```
+  </TabItem>
+</Tabs>
+
+:::caution
+Never compare signatures with `===` or `==`. Use a constant-time comparison (`timingSafeEqual`, `hmac.compare_digest`, `hmac.Equal`) so the comparison time doesn't leak how much of a guess was correct.
 :::
 
 ## Best practices
 
-- **Respond quickly.** Return a `200` status immediately and process the payload asynchronously. If your endpoint takes longer than 10 seconds, the delivery will be marked as failed and retried.
-- **Handle duplicates.** In rare cases (e.g., network issues), you may receive the same event more than once. Use `job_id` as an idempotency key.
-- **Verify the signature.** Always verify the `X-BizVerify-Signature` header to ensure the request came from BizVerify. See [Verifying signatures](#verifying-signatures) above.
+- **Verify every delivery.** Check the signature and the timestamp before acting on a payload. See [Verifying signatures](#verifying-signatures).
+- **Use the raw body.** Configure your framework to give your handler the unparsed request body for the webhook route.
+- **Keep your clock in sync.** The 5-minute tolerance assumes your server's clock is accurate. Use NTP.
+- **Handle duplicates.** Delivery is at-least-once. Record each `(job_id, event)` pair you have processed and skip repeats.
+- **Respond quickly.** Return a `2xx` as soon as the delivery is verified and process the payload asynchronously. An attempt that takes longer than 10 seconds counts as failed and is retried.
+- **Use the final URL.** Webhook deliveries don't follow redirects. If your endpoint redirects (for example `http` to `https`, or a trailing-slash redirect), deliveries fail. Register the exact URL that answers with `2xx`.
+- **Return `4xx` only for requests you will never accept.** A `4xx` other than `408` or `429` is treated as permanent and is not retried. Return a `5xx` for temporary problems on your side so the delivery is retried.
+- **Rotate with overlap.** After rotating, deploy the new secret within 24 hours. Until then, deliveries carry signatures for both the new and the previous secret.
 - **Use HTTPS.** Always use an `https://` URL for your webhook endpoint.

@@ -7,6 +7,185 @@ Notable changes to the BizVerify API. For the machine-readable API schema, see t
 
 ---
 
+## 2026-12-27
+
+This release adds seven jurisdictions and stops charging for lookups that can't give a definite answer. Those lookups have their own error codes. No response field was removed or renamed. Check these points in your integration:
+
+- **New `422` codes on `POST /v1/verify`.** `TOO_MANY_MATCHES` and `ABSENCE_UNCONFIRMED` mean that the lookup could not decide whether the business is registered. Both are refunded. Neither means "not found", and retrying the same name gives the same answer. `RECORD_DETAILS_UNAVAILABLE` means that the business has no detailed record, so only a quick check is possible. It is refunded too, and replaces a `503` for some Texas businesses. `IDEMPOTENCY_KEY_REUSED` means that an `Idempotency-Key` was sent again with a different request body. See [Verification errors](/errors/#verification-errors).
+- **A verification needs the registered name.** A name that differs by a letter or a number is no longer taken for the same business, so a misspelled name is a charged `404 ENTITY_NOT_FOUND`. The error includes the closest registered name when a similar one was found. See [Name matching](/errors/#name-matching).
+- **Failed jobs carry `error_code`.** Branch on it instead of the text in `error`. It is in the job status and in the `verification.failed` webhook, and uses the same codes as `POST /v1/verify`.
+- **`good_standing: null` is more common.** It means "not stated", not "not in good standing". Active companies now return `null` on quick checks in Kentucky (`us-ky`) and New York (`us-ny`), and always in Pennsylvania (`us-pa`).
+- **A search without `jurisdiction` costs more.** It covers 28 jurisdictions instead of 21, so it costs up to 56 credits instead of 42. Pass `jurisdiction` when you know it.
+- **`503 DATA_SOURCE_UNAVAILABLE` can come back immediately.** When it carries a `Retry-After` header, wait that long before you retry.
+
+### Added
+- Seven jurisdictions, all with search, quick and deep verification. **28 active jurisdictions total.** Fields, identifiers and status rules for each are in the [jurisdiction notes](/coverage/#jurisdiction-notes).
+  - District of Columbia (`us-dc`): registered agent, business address and formation date where recorded. Companies that have ended are included. Officers are not available.
+  - Pennsylvania (`us-pa`): active registrations, updated monthly. Deep results include the formation date, registered office and officers. `good_standing` is always `null`.
+  - Norway (`no`) and Czechia (`cz`): formation date where recorded, business address and current officers.
+  - Finland (`fi`): formation date where recorded and business address. Officers are not available.
+  - Latvia (`lv`) and Slovakia (`sk`): formation date where recorded, business address and current officers. Companies that have ended are included. In Slovakia, a renamed company is also found by its exact former name, and `entity_name` is its current name.
+- Error code `ABSENCE_UNCONFIRMED` (`422`, refunded). In Norway, Czechia, Pennsylvania and in some cases Finland, the available records leave out some businesses, such as ones that have ended. A name without a match there returns this code instead of a charged `404 ENTITY_NOT_FOUND`. A `POST /v1/search` that finds nothing there lists the jurisdiction in `jurisdictions_failed`, not charged. See [Unconfirmed absence](/errors/#unconfirmed-absence).
+- Error code `TOO_MANY_MATCHES` (`422`, refunded). Too many businesses match the name to identify one. Retry with the full legal name, including its suffix.
+- Error code `RECORD_DETAILS_UNAVAILABLE` (`422`, refunded). A deep check of a Texas (`us-tx`) business that has no detailed state record returns it at once, instead of `503 DATA_SOURCE_UNAVAILABLE`. Use a quick check for that business. Retrying the deep check gives the same answer. See [Record details unavailable](/errors/#record-details-unavailable).
+- `error_code` on failed jobs, in `GET /v1/verify/status/:jobId` and in the `verification.failed` webhook. It is the code that a synchronous `POST /v1/verify` returns for the same outcome, such as `ENTITY_NOT_FOUND`, `TOO_MANY_MATCHES`, `ABSENCE_UNCONFIRMED`, `RECORD_DETAILS_UNAVAILABLE`, `DATA_SOURCE_UNAVAILABLE` or `DATA_SOURCE_TIMEOUT`. It is `null` for jobs that failed before this release. `error` is unchanged. The MCP `check_job_status` tool names the code in its text.
+- `jurisdictions_incomplete` in the `POST /v1/search` response. It lists jurisdictions where more businesses match the name than `results` shows and none of those shown has the name you asked for. These jurisdictions are charged as usual. The MCP `search_entities` tool reports the same in its text.
+- The closest registered name in `ENTITY_NOT_FOUND`, `ABSENCE_UNCONFIRMED` and `TOO_MANY_MATCHES` from `POST /v1/verify`, in `message` and `details.best_match`, when a similar name was found. The `error` text of a failed job includes it too.
+- Error code `PAYMENTS_UNAVAILABLE` (`503`) from `POST /v1/billing/purchase` and MCP `purchase_credits` when checkout is temporarily unavailable. You are not charged.
+- Limits on checkout and password attempts. `POST /v1/billing/purchase` and MCP `purchase_credits` share 10 checkout sessions per hour per account. `PUT /v1/account/password` and `DELETE /v1/account` share 5 password attempts per 15 minutes per account. Over a limit you get `429 RATE_LIMIT_EXCEEDED` with `Retry-After`. See [Rate Limits](/guides/rate-limits/#account-limits).
+- The MCP tools accept the new jurisdictions by name, for example "Norway", "Norge", "Czech Republic", "Česko", "Suomi", "Latvija" or "Slovensko". The REST API takes the code.
+
+### Changed
+- In every jurisdiction, `POST /v1/verify` returns a business only when it has the name you asked for. Case, accents, punctuation, spacing, "&" or "and", "The" at the start or the end, dots in a degree ("PhD" or "Ph.D."), and how the legal form is written or whether it is given make no difference. Any other difference does: "Sunrise Properties 12 LLC" no longer returns "Sunrise Properties 13 LLC", and "Smith Consulting" no longer returns "Smyth Consulting".
+- A legal form in the name is compared with the type of business on record, where it is available. "Park Lane LLC" no longer returns "Park Lane Ltd.", a corporation, a nonprofit "Park Lane", or an assumed business name "Park Lane". When a registered name ends in two forms, the last one counts: "Harbor LP" no longer returns "Harbor LP, LLC".
+- An acronym alone no longer identifies a company. Send the full legal name. In Slovakia, a registered short name with its legal form still does.
+- With `entity_type`, `POST /v1/verify` returns only a business of that type. When the name belongs to a business of another type, the response is a refunded `422 ABSENCE_UNCONFIRMED` that names the type. An assumed business name is not an LLC, a corporation, a nonprofit or a limited partnership.
+- `confidence` in `POST /v1/search` and `POST /v1/checker` is `0.85` or higher only for the name you asked for. Similar names score at most `0.8`, closest first. If you compare `confidence` with your own threshold, use `0.85`.
+- `POST /v1/verify` no longer charges for a "not found" when a name matches too many records to review them all and none has the name you asked for. It returns `422 TOO_MANY_MATCHES`. This applies in `gb`, `fr`, `ie`, `us-al`, `us-ca`, `us-de`, `us-id`, `us-ky`, `us-ma`, `us-mo`, `us-nd`, `us-nj`, `us-ny`, `us-ri` and `us-wi`, and in `cz`, `fi`, `lv`, `sk` and `us-dc`. When the matches could all be reviewed and none has that name, Czechia returns `ABSENCE_UNCONFIRMED`, and Finland does so only when the request doesn't show that you mean a company (otherwise it is a charged `404`). Norway and Pennsylvania return `ABSENCE_UNCONFIRMED` in both cases.
+- Reusing an `Idempotency-Key` on `POST /v1/verify` with a different request body returns `422 IDEMPOTENCY_KEY_REUSED`. It previously returned the first request's result. Retrying the same request works as before, and `409 IDEMPOTENCY_CONFLICT` still means that the first request is running.
+- When lookups in a jurisdiction keep failing, `POST /v1/verify` answers immediately with `503 DATA_SOURCE_UNAVAILABLE` (not charged) instead of timing out or returning a job that fails later. `details.retry_after_seconds` and the `Retry-After` header say how long to wait. Recently verified companies are still answered from the stored result (`cached: true`, charged as usual). `POST /v1/search` lists such a jurisdiction in `jurisdictions_failed`, not charged.
+- `POST /v1/search` without `jurisdiction` covers the seven new jurisdictions, which adds up to 14 credits per search. `GET /v1/config` and `GET /v1/jurisdictions` list them, and Finland is no longer listed as coming soon.
+- Quick checks in Kentucky and New York return `good_standing: null` for active companies, because these registries record standing separately from status. Companies that are no longer active return `false`. A deep check in Kentucky returns the recorded standing.
+- When several records have the same name, `POST /v1/verify` and `POST /v1/search` put the one with the legal form you asked for first, then the requested `entity_type`, then a legal entity before an assumed business name, then the active record, then the one spelled exactly as you wrote it.
+- An identical `POST /v1/search` within 10 minutes may return the same results as the previous one. It is charged as usual. Empty results are never reused.
+- `POST /v1/verify` returns `202` and a `job_id` when an official data source is briefly at capacity. These lookups previously failed. If the job can't complete, it fails and is refunded.
+- Several jurisdictions answer faster, and asynchronous verifications finish sooner when a retry can't change the answer, for example when there is no match.
+- `capabilities.availableFields` no longer lists `status` for New Jersey (`us-nj`). The registry does not publish it, so `status` is `unknown` there.
+- MCP `purchase_credits` requires a verified email address (`EMAIL_NOT_VERIFIED`), like `POST /v1/billing/purchase`.
+- MCP clients connected through OAuth can make 60 requests per minute (previously 20).
+- The free credits are added when you verify your email for the first time, once per mailbox, and appear in your transaction history.
+- When a credit purchase is refunded or disputed, the matching unused credits are removed from your balance. Credits held during a dispute are returned if it closes without a chargeback. Both appear as `adjustment` in `GET /v1/billing`.
+- The free checker (`POST /v1/checker`) returns `503 DATA_SOURCE_UNAVAILABLE`, `504 DATA_SOURCE_TIMEOUT` or `422 TOO_MANY_MATCHES` when a check could not be completed. A `200` with an empty list now always means that the check completed without a match.
+- `GET /health` also returns `503` (`degraded`) when the service can't accept new work.
+
+### Fixed
+- Matching:
+  - The active record is returned ahead of inactive or dissolved ones with the same name in `us-fl`, `us-ky`, `us-mo`, `us-nj`, `us-ny` and `us-ri`.
+  - New York and Missouri no longer return a company with a similar name when an exact match exists.
+  - In Alabama and Missouri, a former name returns its previous holder only when no other company has that name now. In Alabama, the result has the current name and status of the company, instead of `inactive`.
+  - A name that is only reserved or registered, without a business behind it, is no longer returned as a company. This affected Alabama, Connecticut and Oregon.
+  - New Jersey finds companies when the name includes its legal suffix ("Johnson & Johnson Inc").
+  - France finds companies when the name includes a legal form that the register keeps separately ("Doctolib SAS").
+  - A stored result is reused only for the name as you spelled it, apart from letter case and extra spaces. Different companies can have names that differ only in punctuation. A result for a request with `entity_type`, or with a legal form that the registered name leaves out, doesn't answer a request for the name alone.
+  - Names with characters such as "&" are matched and returned correctly in Delaware, Florida and Missouri.
+- Deep checks of Kentucky companies with a long record complete. They could end in `504 DATA_SOURCE_TIMEOUT` or a failed job.
+- Status and good standing:
+  - Quick checks in Texas (`us-tx`) and Massachusetts (`us-ma`) return the recorded `status` and `good_standing` instead of `status: "unknown"`. A Texas business without a detailed state record still returns `unknown`.
+  - Texas companies whose registration has ended are reported as `inactive`, and California companies recorded as "Inactive" are no longer returned as `active`.
+  - Kentucky returns `good_standing: false` for every inactive or dissolved company.
+  - A quick verify in Kentucky or New York no longer clears the `good_standing` that a deep verify determined, as shown by `GET /v1/entity/:id`.
+- `formation_date` is `null` when no date is on record. Some results had a placeholder such as `0001-01-01` or `1900-01-01`.
+- Entity types and addresses:
+  - `entity_type` is recognized for more registry wordings, such as "Kentucky Limited Liability Company" and "Domestic Not-for-Profit Corporation". Search results in Oregon carry the right `entity_type`, and Rhode Island results carry one when the name shows it. These were `other` before.
+  - Minnesota deep checks return the principal and registered agent addresses of foreign limited partnerships.
+  - Kentucky addresses with a nine-digit ZIP code are returned as structured addresses.
+- `usage_stats[].date` in `GET /v1/account/data-export` is always midnight UTC of the day, as in `GET /v1/account/usage`.
+- The API reference said that `POST /v1/search` returns entity IDs. It doesn't: take the `entity_id` for `GET /v1/entity/:id` from `POST /v1/verify`, the job status or a webhook.
+- One account submitting many verifications at once no longer delays other accounts' asynchronous verifications.
+- An asynchronous verification that can't start within 30 minutes fails and is refunded, instead of staying `pending`.
+- After checkout, Stripe returns you to the BizVerify website.
+
+## 2026-10-29
+
+This release contains several **breaking changes**, each marked below: the webhook signature format, the two-step email change on `PATCH /v1/account`, API-key-only key creation and email change, narrower default OAuth scopes, asynchronous verification in four jurisdictions, and the removal of undocumented legacy sign-up endpoints. The official Node, Python and Go SDKs (0.3.0) are updated to match.
+
+### Added
+- France (`fr`): search, quick and deep verification. Deep results include officers (company directors, including corporate officers), head-office address, creation date, legal form and status. Ceased companies report `status: "dissolved"` with their closure date. `jurisdiction_id` is the SIREN. Accented names match their unaccented register entries.
+- Ireland (`ie`): search, quick and deep verification against the current official record of the Companies Registration Office, updated daily. Deep results include registered address, registration date, company type, status and the latest annual return. Officers are not available. `jurisdiction_id` is the CRO company number. Companies listed for strike-off report `status: "active"` with `good_standing: false`.
+- Minnesota (`us-mn`): search, quick and deep verification. `jurisdiction_id` is the Minnesota file number (for example `11-AA` or `1017422200027`). Deep results include the registered agent and registered office address, officers and managers, principal executive office address, filing date, good standing and filing history. Inactive records report their status (`withdrawn`, `dissolved`, `merged`, `revoked` or `inactive`) instead of not found.
+- Colorado (`us-co`) is available again, and Connecticut (`us-ct`) is new. Both support search, quick and deep verification against each state's current official business record, updated daily.
+  - Colorado: entity name, type, status, good standing, Colorado entity ID, formation date, registered agent with address, and principal address. Colorado does not publish officers. Entities whose status is Delinquent or Noncompliant report `status: "suspended"` with `good_standing: false`.
+  - Connecticut: entity name, type, status, good standing, Connecticut business ID, registration date, registered agent with address, principals (`officers`) with business addresses, principal office address and recent filing history. Entities that are Active but have an overdue report or a pending administrative dissolution report `status: "active"` with `good_standing: false`.
+- Jurisdiction aliases "France", "French Republic", "Ireland", "Republic of Ireland" and "Éire". "Northern Ireland" resolves to `gb`.
+- Per-account webhook signing secret. `GET /v1/account/webhook-secret` returns it, creating it on first use (OAuth scope `account:read`). `POST /v1/account/webhook-secret/rotate` replaces it (scope `account:write`). Rotation is limited to a few per hour, and going over returns `429` with a `Retry-After` header. After a rotation the previous secret keeps signing for 24 hours, and `previous_secret_expires_at` tells you when it stops. See [Webhooks](/webhooks/#verifying-signatures).
+- `entity_id` on `verification.completed` and `verification.refunded` webhooks when the job matched an entity. It is the same value as `entity_id` on `GET /v1/verify/status/:jobId`.
+- `GET /v1/verify/status/:jobId` returns `job_id`, `jurisdiction`, `created_at`, `completed_at` and `entity_id` alongside `status` and `data`. Failed jobs also return `credits_refunded`. All of these are documented in the OpenAPI spec.
+- `active` (boolean) on each `GET /v1/jurisdictions` item. The list still includes every registered jurisdiction, active or not.
+- `capabilities.alwaysAsync` (boolean) on `GET /v1/jurisdictions` items and `GET /v1/config` jurisdictions. When `true`, a verification whose result is not already on record is always answered with `202` and a `job_id`.
+- The OpenAPI spec now documents response schemas for search results, entity history snapshots, billing packages and transactions, account usage and the data export.
+
+### Changed
+- **Breaking:** `POST /v1/verify` in California (`us-ca`), Florida (`us-fl`), Massachusetts (`us-ma`) and New York (`us-ny`) returns `202` with a `job_id` straight away when the result is not already on record. Results that are already on record are still returned synchronously with `200`. Poll [`GET /v1/verify/status/:jobId`](/guides/async-jobs/) or pass a `webhook_url`. `capabilities.alwaysAsync` identifies these jurisdictions.
+- **Breaking:** an `entity_name` on `POST /v1/verify`, `POST /v1/search`, the free checker (`POST /v1/checker`) or MCP `verify_business`, or a `query` on MCP `search_entities`, with no letter or digit, such as `"   "` or `"!!!"`, is rejected with `400 VALIDATION_ERROR` (`… must contain at least one letter or digit`) before anything is charged. It was previously a billed no-match in most jurisdictions.
+- **Breaking:** `PATCH /v1/account` no longer changes the email immediately. It sends a code to the new address, and the change takes effect when you confirm it with the new `POST /v1/account/email/verify`. `GET /v1/account` adds `pending_email`. See [Change your email](/authentication/#change-your-email).
+- A jurisdiction can now be temporarily unavailable. While it is, `POST /v1/verify`, `POST /v1/search` with that jurisdiction and the free checker return `400 JURISDICTION_NOT_SUPPORTED` (`Jurisdiction '<code>' is temporarily unavailable`) and charge nothing. Auto-search skips it, `GET /v1/config` leaves it out of `supported`, `GET /v1/jurisdictions` shows `active: false`, and MCP `list_jurisdictions` marks it as temporarily unavailable. See [Availability](/coverage/#availability).
+- `GET /v1/config` lists `fr` and `ie` as supported international jurisdictions (previously coming soon).
+- Spelling variants of a name ("Acme, Inc." and "ACME INC") share cached results. A not-found repeated within an hour is answered from that result and is still billed.
+- Asynchronous verifications that fail for a reason a retry can't fix now fail and are refunded immediately, instead of after all retry attempts.
+- Webhook deliveries are retried with backoff for about an hour and are kept across service restarts. Delivery is at-least-once, so dedupe on `(job_id, event)`. `4xx` responses other than `408` and `429` are not retried.
+- Webhook deliveries no longer follow redirects. A `3xx` response counts as a failed delivery.
+- Requesting sign-in, password-reset and email-change codes is limited per email address and network, with an overall ceiling per address, and email changes are also capped per account. Repeated wrong codes trigger a temporary cooldown. Over a request limit you get `429 RATE_LIMIT_EXCEEDED` with `Retry-After`. Per-IP limits treat IPv6 addresses in the same /64 as one client. See [Sign-in code limits](/guides/rate-limits/#sign-in-code-limits).
+- Every `429` response now carries a `Retry-After` header equal to `details.retry_after_seconds`. This is new for the per-API-key limit, the per-email code limits on `POST /v1/auth/request-access` and `PATCH /v1/account`, and MCP rate limits. The `429` suggestion text no longer points at `X-RateLimit-Reset`.
+- The OAuth endpoints `/oauth/authorize`, `/oauth/login`, `/oauth/register` and `/oauth/token` are rate limited. An authorization grants only scopes registered for the client, and malformed `/oauth/register` input returns `400`.
+- Unauthenticated MCP requests are rate limited per client IP address.
+- Request bodies larger than 1 MiB are rejected with `413`.
+- `GET /v1/billing` transaction history may include the type `adjustment` (a manual balance correction by support), alongside `purchase`, `deduction`, `refund` and `free_replenishment`.
+- Refund entries for failed jobs in `GET /v1/billing` transactions and the data export read `Refund: verification job <id> could not be completed`. Past entries use the same wording.
+- `GET /v1/account/usage` totals are always JSON numbers. They could previously be strings.
+- The MCP `check_job_status` tool shows the jurisdiction, timestamps, entity ID and whether credits were refunded.
+- MCP tool inputs are validated like their REST equivalents: `verify_business.entity_name` and `search_entities.query` take 1–500 characters; `jurisdiction` takes 2–100 characters, so an empty string no longer starts a billed auto-search; `search_entities.entity_type` takes the entity-type values; `job_id` and `entity_id` must be UUIDs; `get_entity_history.limit` takes 1–200 and **now defaults to 50** (previously 10). An unexpected error inside a tool returns `INTERNAL_ERROR` without internal detail.
+- A malformed (non-UUID) ID on `GET /v1/verify/status/:jobId`, `GET /v1/entity/:entityId`, `GET /v1/entity/:entityId/history` or `DELETE /v1/account/keys/:keyId` returns `400 VALIDATION_ERROR` instead of `500`. A malformed history request is never charged. Like body validation, this check comes before authentication, so it is `400` even without an API key.
+- Unknown routes return the standard error envelope, `{ "error": { "code": "NOT_FOUND", ... } }`.
+- An asynchronous job that could not be started reports `Verification could not be started`.
+- The OpenAPI spec lists the error responses each endpoint returns (`401`, `402`, `403`, `429`, `503`, `504` where applicable). On `GET /v1/entity/:id`, nested address, agent, officer and filing parts are documented as optional and nullable, like the verify response; the JSON returned is unchanged.
+- The MCP server instructions and the API's discovery documents describe coverage as the current official record and no longer state a fixed number of US states.
+- Minnesota (`us-mn`) search returns the file number as `jurisdiction_id` for the top match only. Other rows carry the registry's record ID; verify a row to get its file number.
+- Great Britain (`gb`): `entity_type` only breaks ties between equally confident matches. It no longer raises `confidence`.
+- The `POST /v1/verify` and `POST /v1/search` descriptions no longer list jurisdictions. Which jurisdictions support search is reported by `capabilities.canSearch` on `GET /v1/jurisdictions`.
+
+### Deprecated
+- `entityId` on `GET /v1/verify/status/:jobId`. It is an alias of `entity_id` and will be removed in the next major version.
+
+### Removed
+- Maine (`us-me`), Nevada (`us-nv`) and South Carolina (`us-sc`) are temporarily unavailable while coverage is being restored. Requests for them return `400 JURISDICTION_NOT_SUPPORTED` before anything is charged. **21 active jurisdictions total.**
+- **Breaking:** the undocumented legacy endpoints `POST /v1/auth/register`, `POST /v1/auth/verify-email` and `POST /v1/auth/resend-verification`. They return `404 NOT_FOUND`. Use [`POST /v1/auth/request-access`](/authentication/#getting-an-api-key) and `POST /v1/auth/verify-access`.
+
+### Fixed
+- `POST /v1/search` without `jurisdiction` (auto-search) works again; it previously always returned `400 TOO_MANY_JURISDICTIONS`. It searches every active jurisdiction that supports search and answers within about 20 seconds. Jurisdictions that don't respond in time are listed in `jurisdictions_failed`. Auto-search costs 2 credits per jurisdiction searched, up to 42 credits across today's 21 jurisdictions, and only jurisdictions that answered are charged.
+- Verify and search no longer return a billed "not found" when a registry returns an unexpected or incomplete response. These calls now return `503 DATA_SOURCE_UNAVAILABLE` or `504 DATA_SOURCE_TIMEOUT` and are refunded.
+- A deep verify whose detail step is temporarily unavailable after a confident match is no longer billed as not found.
+- A deep verify whose match has no registry identifier is no longer billed as deep with empty deep fields. It completes asynchronously, or fails with a refund.
+- A deep result that would have lost its deep fields, or that caused a `500` after billing, now returns `503 DATA_SOURCE_UNAVAILABLE` and is refunded.
+- `GET /v1/entity/:id` returns registered agent and principal addresses again. A later quick verify no longer empties an entity's deep details, and cached deep results always have the deep shape.
+- With `entity_type` set, `POST /v1/verify` no longer returns a cached result for a different entity type, and typed results no longer answer requests without `entity_type`.
+- Retrying a `404` with the same `Idempotency-Key` replays it without a second charge.
+- When a repeated `POST /v1/verify` (or MCP `verify_business`) reuses your own job that is still in progress, the `202` `credits_charged`, the `X-Credits-Charged` and `X-Credits-Remaining` headers, the MCP "Credits charged" text and `Idempotency-Key` replays show the net charge (`0`) and the refunded balance.
+- Concurrent requests for the same entity with a different `verification_level`, `entity_type` or `webhook_url` no longer share one job.
+- Asynchronous jobs abandoned mid-flight are finalized as `failed`, refunded, and send `verification.failed`.
+- When an asynchronous verification's refund is completed later, after its `verification.failed` webhook already reported `credits_refunded: false`, a `verification.refunded` webhook now announces it. It has the same payload as a support refund and is sent once per job. Previously the refund happened without a webhook.
+- A verification job that could not be started no longer leaves repeats of the same request waiting up to an hour for it.
+- Webhook deliveries are retried on temporary DNS failures instead of being dropped.
+- `X-Credits-Charged` reports the charge on a billed no-match (`404 ENTITY_NOT_FOUND` from `POST /v1/verify`); it previously showed `0`. `X-Credits-Remaining` is the balance after the request's own charge or refund.
+- `GET /v1/entity/:id/history` for an unknown entity returns `404` with no charge. It could previously return `402` on a low balance.
+- `GET /v1/entity/:id/history` and MCP `get_entity_history` snapshots no longer include `rawData`. Snapshot `data` and billing `packages` and `transactions` keep their camelCase field names for v1.
+- `capabilities.availableFields` uses one camelCase spelling everywhere (`entityName`, `entityType`, `jurisdictionId`, and so on). Delaware (`us-de`) previously listed `entity_name`, `entity_type` and `jurisdiction_id`. Ireland (`ie`) now lists `goodStanding`.
+- Name matching:
+  - `POST /v1/verify` no longer matches a namesake with a different legal form: "Summit Corp" doesn't verify as "SUMMIT LLC", "Acme SA" doesn't verify as "ACME SAS", and "Plan B Inc" doesn't verify as "PLAN B, L.L.C.". In `POST /v1/search` such namesakes score at most `0.8`. "Co", "Company", "Ltd" and "Limited" are compatible with any legal form.
+  - Spelled-out and abbreviated legal forms are equivalent: "Acme LLC" matches "ACME LIMITED LIABILITY COMPANY", "Acme L.P." matches "ACME LIMITED PARTNERSHIP", and "Tesco" matches "TESCO PLC". A name word that only looks like a legal form ("Acme of PA", "Vinyl LP") no longer blocks a match.
+  - `confidence` can now be `0.95`, for a name that matches up to its legal form.
+  - Name search in Oregon (`us-or`), Minnesota (`us-mn`) and Rhode Island (`us-ri`) matches legal-form and punctuation variants ("Acme LLC" finds "ACME, L.L.C."). Oregon returns one row per business, so a search shows more distinct businesses.
+  - California (`us-ca`) search keeps the best matches rather than the first 50 records.
+- `good_standing` on quick checks follows the registry instead of being `true` for every active entity:
+  - `false` for Ireland companies listed for strike-off, Connecticut active entities with an overdue report or pending administrative dissolution, Minnesota "Active / Not In Good Standing" records, and Colorado delinquent or noncompliant entities. Colorado "Exists" and unmapped statuses report `null`.
+  - France reports `null` for active companies on quick and deep verification, because the register does not record standing for active companies. Ceased companies report `false`.
+  - Wisconsin (`us-wi`), North Dakota (`us-nd`), Idaho (`us-id`), Missouri (`us-mo`) and California (`us-ca`) report the registry's standing, which can be `false` while `status` is `active`, and `null` when the registry leaves it blank.
+  - A later quick verify no longer resets the `good_standing` a deep verify determined (`GET /v1/entity/:id`).
+- Idaho (`us-id`), Massachusetts (`us-ma`) and Delaware (`us-de`) never return a different entity for a looked-up record. A deep Idaho check whose detail step fails is a refunded `503` instead of a partial record billed as deep.
+- Rhode Island (`us-ri`) and North Dakota (`us-nd`) lookups that could not complete are refunded instead of billed as not found.
+- Rhode Island search and verify find dissolved and inactive entities and report their status instead of not found.
+- Minnesota reports `inactive`, not `revoked`, for a record whose latest filing revokes a dissolution.
+- Great Britain (`gb`) no longer returns "Unknown" address parts. A missing address is `null`.
+- `/oauth/login` rejects malformed email addresses.
+- Oregon (`us-or`) name matching ignores punctuation ("Nike Inc" finds "NIKE, INC."). Idaho (`us-id`) and North Dakota (`us-nd`) prefer the active record when names tie, and report `good_standing: false` for withdrawn, merged or dissolved records. Rhode Island (`us-ri`) now reports entity status. Placeholder addresses are returned as `null`. New Jersey (`us-nj`) entity types are mapped, and New Jersey searches are faster.
+
+### Security
+- **Breaking:** every webhook delivery is now signed with your account's secret. A new `X-BizVerify-Timestamp` header carries the unix time in seconds, and `X-BizVerify-Signature` is now `v1=<hex>`, an HMAC-SHA256 of `<timestamp>.<raw body>`. During the 24 hours after a rotation the header carries a second `v1=` value made with the previous secret. Accept a delivery when any `v1` value matches, and reject timestamps more than 5 minutes from your clock. The old body-only `sha256=<hex>` format is no longer sent; it could not be verified, because no account secret existed. See [Verifying signatures](/webhooks/#verifying-signatures).
+- An account's first email verification revokes any API keys or OAuth tokens created before it.
+- **Breaking:** OAuth clients that register (`POST /oauth/register`) or authorize without a `scope` now get `verify account:read billing`, instead of all scopes. Request `account:write` explicitly if you need it.
+- **Breaking:** `POST /v1/account/keys`, `PATCH /v1/account` and `POST /v1/account/email/verify` require API-key authentication. OAuth access tokens, whatever their scopes, get `403 FORBIDDEN` (`This operation requires API key authentication`). The official SDKs already authenticate with `X-API-Key` and need no change.
+- The current address is notified when an email change is requested and when it completes. The notice doesn't contain the new address. When the change completes, every outstanding verification code for the account stops working.
+- A code sent to an address the account no longer has is refused with `INVALID_VERIFICATION_CODE`.
+
 ## 2026-08-13
 
 ### Changed

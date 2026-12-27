@@ -9,9 +9,9 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## How credits work
 
-BizVerify uses a prepaid credit system. Credits are deducted when you make verification or search requests. For failed jobs, check `credits_refunded` on the job status response.
+BizVerify uses a prepaid credit system. Credits are deducted when you make verification or search requests. If a lookup can't give a definite answer, for example because the data source was unavailable or timed out, credits are automatically refunded.
 
-New accounts start with **50 free credits**.
+You get **50 free credits** when you verify your email for the first time, once per mailbox. They appear in your transaction history.
 
 The monthly top-up brings a balance below 50 back to 50. For example, if 12 credits remain, the top-up adds 38. A higher balance stays unchanged.
 
@@ -19,10 +19,10 @@ The monthly top-up brings a balance below 50 back to 50. For example, if 12 cred
 
 | Operation | Credits | Notes |
 |-----------|---------|-------|
-| Quick check | 1 | Existence, plus status and standing when available. |
+| Quick check | 1 | Existence, plus status and good standing where the registry states them. Available in every active jurisdiction. |
 | Deep verification | 15 | Adds entity type, formation date, registered agent, officers, principal address, and filing history. Availability varies by jurisdiction. |
-| Deep verification (force refresh) | 25 | Requests a fresh result instead of a stored one. |
-| Search (per jurisdiction) | 2 | Pass a jurisdiction to limit your search to one register. |
+| Deep verification (force refresh) | 25 | Same as deep, but returns a fresh result instead of a stored one. |
+| Search (per jurisdiction) | 2 | Charged per jurisdiction searched. Auto-search (no `jurisdiction`) covers active jurisdictions that support search. Only those that answer are charged |
 | Entity history | 5 | Historical verification snapshots |
 | Entity lookup | Free | Retrieve cached entity by ID |
 | Job status check | Free | Poll async job status |
@@ -68,6 +68,18 @@ curl https://api.bizverify.co/v1/billing \
 
 Returns your balance, available packages, and paginated transaction history. Use `?limit=10&offset=0` query parameters to paginate transactions.
 
+Each transaction has a `type`:
+
+| `type` | Meaning |
+|--------|---------|
+| `purchase` | Credits bought through checkout |
+| `deduction` | Credits spent on a verification, search or history request |
+| `refund` | Credits returned automatically after a failed job or search |
+| `free_replenishment` | Free credits: the ones added when you first verify your email, and top-ups of the free allowance |
+| `adjustment` | A balance correction: a manual change by BizVerify support, or credits removed or returned because a purchase was refunded or disputed. The amount can be positive or negative, and the `description` says why |
+
+`adjustment` entries are corrections, not purchases or usage, so they don't appear as either in your usage statistics.
+
 ### Via SDK
 
 <Tabs syncKey="lang">
@@ -98,7 +110,9 @@ curl -X POST https://api.bizverify.co/v1/billing/purchase \
   -d '{"package_id": "credits_100"}'
 ```
 
-This returns a Stripe checkout URL. Complete the payment there and credits are added to your account immediately.
+This returns a Stripe checkout `url` and its `session_id`. Complete the payment there and the credits are added to your account automatically.
+
+You can create up to 10 checkout sessions per hour; beyond that you get `429` with `Retry-After`. If checkout is temporarily unavailable you get `503 PAYMENTS_UNAVAILABLE`. You are not charged, so try again later.
 
 ### Available packages
 
@@ -109,15 +123,19 @@ This returns a Stripe checkout URL. Complete the payment there and credits are a
 | Business | 2,000 | $120 | $0.06 |
 | Enterprise | 10,000 | $500 | $0.05 |
 
+### Refunded and disputed payments
+
+When a purchase is refunded or disputed, the matching unused credits are removed from your balance. Credits held during a dispute are returned if it closes without a chargeback.
+
 ## Refunds
 
-If a verification cannot return a definite answer, check the job status and your transaction history for the refund.
+Credits are automatically refunded when an asynchronous verification fails without a result (after its retry attempts, or straight away when a retry can't help), and search jurisdictions that don't answer are never charged. You don't need to take any action — the refund happens immediately and your balance is updated.
 
-The `X-Credits-Remaining` header on subsequent requests will reflect the refunded amount.
+The `X-Credits-Remaining` header on subsequent requests will reflect the refunded amount. If an asynchronous job's refund is completed after its failure was reported, a [`verification.refunded`](/webhooks/#verificationrefunded) webhook announces it.
 
 ### A confirmed no-match is billed
 
-Not finding the business is a result, not a failure. When a verification completes and establishes that the name isn't registered in that jurisdiction, the call returns `404 ENTITY_NOT_FOUND` and **is charged** at the normal rate — the lookup ran against the current official record and answered your question.
+Not finding the business is a result, not a failure. When a verification completes and establishes that the name isn't registered in that jurisdiction, the call returns `404 ENTITY_NOT_FOUND` and **is charged** at the normal rate — the lookup ran against the current official record and answered your question. This includes a misspelled name: see [Name matching](/errors/#name-matching) for what counts as the same name.
 
 Refunds are for calls that couldn't produce an answer at all:
 
@@ -125,9 +143,19 @@ Refunds are for calls that couldn't produce an answer at all:
 |---------|--------|----------|
 | Business found | `200` | Yes |
 | Confirmed no-match | `404 ENTITY_NOT_FOUND` | Yes |
+| Too many businesses match the name | `422 TOO_MANY_MATCHES` | No — refunded |
+| No match, but absence can't be confirmed | `422 ABSENCE_UNCONFIRMED` | No — refunded |
+| Deep check of a business without a detailed record | `422 RECORD_DETAILS_UNAVAILABLE` | No — refunded |
 | Source temporarily unavailable | `503 DATA_SOURCE_UNAVAILABLE` | No — refunded |
 | Source timed out | `504 DATA_SOURCE_TIMEOUT` | No — refunded |
-| Async verification failed | job `failed` | Check `credits_refunded` |
+| Async job ended with no match | job `failed` with `error_code: "ENTITY_NOT_FOUND"`, `credits_refunded: false` | Yes |
+| Async job ended without a definite answer | job `failed` / webhook `verification.failed` with any other `error_code`, `credits_refunded: true` | No — refunded |
+| Search jurisdiction didn't answer | listed in `jurisdictions_failed` | No — not charged |
+| Search jurisdiction has more matches than it lists | listed in `jurisdictions_incomplete` | Yes |
+
+In a few jurisdictions the records can't prove that a business doesn't exist, so a no-match there is refunded. The same applies when the name belongs to a business of another `entity_type` than the one you sent. See [Unconfirmed absence](/errors/#unconfirmed-absence).
+
+A confirmed no-match may be answered from a short-lived memory instead of looking again. If you repeat the same not-found verification within about an hour, you can get the same `404 ENTITY_NOT_FOUND` straight back, and it is **still billed**: you are paying for the answer, wherever it comes from. The remembered result applies to the name as you spelled it, apart from letter case and extra spaces. A deep verification with `force_refresh: true` always looks again. Use an `Idempotency-Key` header on `POST /v1/verify` so a network retry of the same request replays the original answer instead of charging twice. A key belongs to one request body: sending it with a different one returns `422 IDEMPOTENCY_KEY_REUSED`.
 
 In rare cases, refunds can also be issued manually by BizVerify support. Contact [support@bizverify.co](mailto:support@bizverify.co) if you believe a charge was incorrect.
 

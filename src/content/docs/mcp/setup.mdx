@@ -105,7 +105,7 @@ npx mcp-remote https://api.bizverify.co/mcp
 
 ## Authentication
 
-On first use, your AI tool will prompt you to authenticate via OAuth. This is automatic — follow the browser flow to log in and authorize.
+On first use, your AI tool will prompt you to authenticate via OAuth. This is automatic — follow the browser flow to log in and authorize. Unless the client asks for other scopes, the token gets `verify`, `account:read` and `billing`, which covers every tool. See [OAuth access](/authentication/#oauth-access).
 
 Alternatively, pass your API key directly via the `X-API-Key` header if your tool supports custom headers.
 
@@ -114,12 +114,12 @@ Alternatively, pass your API key directly via the `X-API-Key` header if your too
 | Tool | Auth | Cost | Description |
 |------|------|------|-------------|
 | `get_config` | No | Free | Get service config (jurisdictions, pricing) |
-| `list_jurisdictions` | No | Free | List all supported jurisdictions |
+| `list_jurisdictions` | No | Free | List all jurisdictions, marking which are active, inactive or temporarily unavailable |
 | `verify_business` | Yes | 1-25 credits | Verify a business entity |
-| `search_entities` | Yes | 2 credits/jurisdiction | Search for entities by name |
+| `search_entities` | Yes | 2 credits/jurisdiction | Search for entities by name. Without a jurisdiction, searches all active ones |
 | `check_job_status` | Yes | Free | Check async verification job status |
 | `get_entity` | Yes | Free | Get cached entity details |
-| `get_entity_history` | Yes | 5 credits | Get historical verification snapshots |
+| `get_entity_history` | Yes | 5 credits | Get historical verification snapshots (`limit` 1–200, default 50) |
 | `get_account` | Yes | Free | View account details and credit balance |
 | `purchase_credits` | Yes | Free | Get a Stripe checkout link to buy credits |
 
@@ -129,7 +129,7 @@ Try these with any connected AI tool:
 
 - *"Verify that Acme Corporation is an active business in Florida"*
 - *"Search for Tesla in Delaware and Texas"*
-- *"Check if my verification job job_abc123 has completed"*
+- *"Check if my verification job 3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10 has completed"*
 - *"How many credits do I have left?"*
 - *"What jurisdictions does BizVerify support?"*
 

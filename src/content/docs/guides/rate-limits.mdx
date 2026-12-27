@@ -8,13 +8,20 @@ description: Default rate limits, response headers, and how to handle 429 errors
 | Context | Limit | Scope |
 |---------|-------|-------|
 | REST API (authenticated) | 60 requests/minute | Per API key |
+| MCP with an API key | The key's limit, 60 requests/minute by default | Per API key |
+| MCP connected through OAuth | 60 requests/minute | Per account |
 | MCP (unauthenticated) | 20 requests/minute | Per IP address |
+| Sign-in and OAuth endpoints | Per-minute limit | Per IP address |
+
+The per-key limit applies to the verification endpoints: `POST /v1/verify`, `GET /v1/verify/status/:jobId`, `POST /v1/search`, `GET /v1/entity/:id` and `GET /v1/entity/:id/history`. That includes the free ones (`GET /v1/entity/:id` and the job status check). The window is one minute. Credits and rate limits are independent: a free endpoint costs no credits but still uses a request.
+
+Unauthenticated endpoints (requesting and redeeming sign-in codes, and the OAuth endpoints used by MCP clients) are rate limited per client IP address. These limits are deliberately modest, since they sit in front of account creation. Don't poll them.
 
 Your per-key rate limit is visible in the `GET /v1/account` response under `api_keys[].rate_limit`.
 
 ## Rate limit headers
 
-Every API key-authenticated response includes rate limit headers:
+Responses from the rate-limited endpoints listed above include these headers:
 
 | Header | Description |
 |--------|-------------|
@@ -34,19 +41,48 @@ You'll receive a `429 Too Many Requests` response:
     "details": {
       "retry_after_seconds": 45
     },
-    "suggestion": "Retry after 45 seconds. Check X-RateLimit-Reset header for exact reset time."
+    "suggestion": "Retry after 45 seconds (the Retry-After response header carries the same value)."
   }
 }
 ```
 
+Every `429` carries both `details.retry_after_seconds` and a standard `Retry-After` response header with the same value, in seconds: the per-API-key limit, the per-IP limits (sign-in codes, OAuth, the free checker), the per-email code limits, the [account limits](#account-limits), and webhook secret rotation. MCP rate limits send the `Retry-After` header too, but with a JSON-RPC error body that states the wait only in its `message`. Wait that long before retrying. `X-RateLimit-Reset` remains available on the per-key endpoints for proactive pacing.
+
 See the full error format in the [Error Codes](/errors/) reference.
+
+A `503` can carry the same two values when a jurisdiction is temporarily unavailable. That is not a limit on your account. See [Data source unavailable](/errors/#data-source-unavailable).
+
+## Account limits
+
+These limits apply per account, whichever API key or OAuth token you use:
+
+| Operation | Limit |
+|-----------|-------|
+| Creating a checkout session: `POST /v1/billing/purchase` and MCP `purchase_credits` together | 10 per hour |
+| Requests that check your password: `PUT /v1/account/password` and `DELETE /v1/account` together | 5 per 15 minutes, right or wrong |
+
+Going over returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After`.
+
+## Sign-in code limits
+
+One-time sign-in codes (`POST /v1/auth/request-access`, the OAuth login flow and [email change](/authentication/#change-your-email)) have extra protection per email address, on top of the per-IP limits:
+
+| Limit | Value |
+|-------|-------|
+| Codes requested for one email address from one network | 3 per 15 minutes and 10 per day |
+| Codes requested for one email address overall | A higher ceiling per hour and per day, applied to networks that haven't recently signed in to that address, so other people can't use up your allowance |
+| Email changes (`PATCH /v1/account`) | Also capped per account per day and per network per hour |
+| Wrong codes entered | Repeated wrong codes from one network cause a temporary cooldown for that address on that network; further attempts from it are refused with `INVALID_VERIFICATION_CODE` until it expires, even with the correct code. Many wrong codes for one address also block other networks, but not the network that requested the current code or one that has recently signed in to the address |
+
+Going over a request cap returns `429 RATE_LIMIT_EXCEEDED` with `Retry-After` and `details.retry_after_seconds`. A network is an IPv4 address or an IPv6 /64; per-IP limits treat every address in the same IPv6 /64 as one client. The caps apply to the address whether or not an account exists for it, so the response never reveals whether an email is registered. A code that has been guessed wrong too many times is permanently invalid. Request a new one.
 
 ## Best practices
 
 - **Check headers proactively.** Monitor `X-RateLimit-Remaining` and slow down before hitting the limit rather than reacting to 429 errors.
-- **Use exponential backoff.** When you receive a 429, wait for `retry_after_seconds` before retrying. If you get repeated 429s, increase the wait time exponentially.
-- **Batch where possible.** A single search across multiple jurisdictions is one request, not one per jurisdiction.
-- **Cache results.** Entity lookups (`GET /v1/entity/:id`) are free and don't count against your rate limit. Use them to retrieve previously verified entities instead of re-verifying.
+- **Use exponential backoff.** When you receive a 429, wait for `Retry-After` (equal to `details.retry_after_seconds`) before retrying. If you get repeated 429s, increase the wait time exponentially.
+- **Batch where possible.** A single search across multiple jurisdictions is one request against your rate limit, not one per jurisdiction. Credits are still charged per jurisdiction: an auto-search (no `jurisdiction`) costs 2 credits per jurisdiction searched, so pass `jurisdiction` when you know it.
+- **Cache results.** Entity lookups (`GET /v1/entity/:id`) are free, so use them to retrieve previously verified entities instead of re-verifying. They are free in credits only: they still count toward your per-minute rate limit.
+- **Prefer webhooks to tight polling.** Each poll of `GET /v1/verify/status/:jobId` is a request against your limit. Polling every 2-3 seconds, or using a [webhook](/webhooks/), keeps well inside it.
 
 ## Need higher limits?
 

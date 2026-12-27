@@ -3,9 +3,11 @@ title: Check a supplier’s business registration
 description: Add a registry check to supplier onboarding. Handle pending jobs, ambiguous names and missing standing before requesting additional fields.
 ---
 
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
 Suppose a supplier enters a legal name and a registration jurisdiction. Start with a one-credit quick check. Compare the registered name with the supplier’s submission before saving the result. A registration record alone cannot establish who controls the business or whether a bank account belongs to it.
 
-[Get an API key](https://bizverify.co/#pricing) or [try a browser lookup](https://bizverify.co/check/). See [coverage](/coverage/) for supported jurisdictions and [billing](/guides/billing/) for credit costs.
+[Get an API key](https://bizverify.co/#signup) or [try a browser lookup](https://bizverify.co/check/). See [coverage](/coverage/) for supported jurisdictions and [billing](/guides/billing/) for credit costs.
 
 ## Route the result
 
@@ -43,18 +45,152 @@ console.log(routeSupplier(supplier, response)); // review
 
 Handle non-success HTTP responses in your client. A confirmed `404 ENTITY_NOT_FOUND` is billed. Check the submitted spelling before trying again. A timeout leaves the registration question open. See [error handling](/errors/).
 
+## SDK examples
 
-## Request extra fields only when needed
+The examples below check status only when the record does not state standing. Use the stricter rule above if your process requires explicit standing.
 
-If your next step needs an address or registered agent, check the [available fields](https://api.bizverify.co/v1/config) first. A separate deep request uses 15 credits where supported. Together with the quick check, that makes 16 credits. Use a single deep request when you know from the start that you need these fields.
+<Tabs>
+  <TabItem label="Node.js">
+```ts
+import { BizVerify, BizVerifyError } from '@bizverify/sdk';
 
-Replace the sample supplier with a known registration. Run this request on a server with `BIZVERIFY_API_KEY` set.
+const biz = new BizVerify({ apiKey: 'bv_live_...' });
 
-```bash
-curl https://api.bizverify.co/v1/verify \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: $BIZVERIFY_API_KEY" \
-  -d '{"entity_name":"Example Tools LLC","jurisdiction":"us-tx","verification_level":"deep"}'
+try {
+  const result = await biz.verification.verifyAndWait({
+    entity_name: 'Acme Holdings, Inc.',
+    jurisdiction: 'us-ct',
+  });
+
+  // result.data is the quick result: exists, status, good_standing, ...
+  const status = result.data?.status;
+  const standing = result.data?.good_standing;
+
+  if (status === 'active' && standing !== false) {
+    // Pass. If standing is null, record that the registry check didn't state it.
+  } else {
+    // Review or reject: see the table below.
+  }
+} catch (err) {
+  // The codes are the same when the lookup ran as an async job (JobFailedError).
+  const code = err instanceof BizVerifyError ? err.code : undefined;
+  if (code === 'ENTITY_NOT_FOUND') {
+    // No matching entity on the register — reject or route to manual review.
+  } else if (code === 'ABSENCE_UNCONFIRMED' || code === 'TOO_MANY_MATCHES') {
+    // No definite answer (refunded). Not a "not found": ask for the exact legal name or review.
+  } else {
+    throw err;
+  }
+}
+```
+  </TabItem>
+  <TabItem label="Python">
+```python
+from bizverify import BizVerify, BizVerifyError
+
+biz = BizVerify(api_key="bv_live_...")
+
+try:
+    result = biz.verification.verify_and_wait("Acme Holdings, Inc.", "us-ct")
+except BizVerifyError as err:
+    # The codes are the same when the lookup ran as an async job (JobFailedError).
+    if err.code == "ENTITY_NOT_FOUND":
+        ...  # No matching entity on the register — reject or route to manual review.
+    elif err.code in ("ABSENCE_UNCONFIRMED", "TOO_MANY_MATCHES"):
+        ...  # No definite answer (refunded). Not a "not found": ask for the exact legal name or review.
+    else:
+        raise
+else:
+    # result.data is the quick result: exists, status, good_standing, ...
+    status = result.data["status"]
+    standing = result.data["good_standing"]
+
+    if status == "active" and standing is not False:
+        ...  # Pass. If standing is None, record that the registry check didn't state it.
+    else:
+        ...  # Review or reject: see the table below.
+```
+  </TabItem>
+</Tabs>
+
+A quick check returns `exists`, `status`, `good_standing`, the canonical `entity_name`, and `jurisdiction` inside `data`. A business that isn't on record is not a `data.exists: false` response: the call fails with `404 ENTITY_NOT_FOUND` (billed, since it is an answer). When the lookup can't give a definite answer, it fails with `422` and is refunded; see [Verification errors](/errors/#verification-errors). Some lookups continue in the background (`202` with a `job_id`). `verifyAndWait` / `verify_and_wait` covers both cases; if such a job ends without a result, it raises `JobFailedError`, whose `code` is the job's `error_code` (SDK 0.4.0 and later).
+
+## Stage 2 — Enrich with deep verification
+
+If you need additional fields, check [coverage](/coverage/) before spending 15 credits on a separate deep request. `verifyAndWait` handles the async job and returns the completed record. A few businesses have no detailed record: the call then fails with [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable) and is refunded, so keep the quick result and collect the details another way.
+
+<Tabs>
+  <TabItem label="Node.js">
+```ts
+import type { DeepVerificationData } from '@bizverify/sdk';
+
+const job = await biz.verification.verifyAndWait(
+  { entity_name: 'Acme Holdings, Inc.', jurisdiction: 'us-ct', verification_level: 'deep' },
+  { timeoutMs: 120_000 },
+);
+
+const record = job.data as DeepVerificationData | undefined;
+record?.registered_agent;   // { name, address }
+record?.officers;           // [{ name, title, address }]
+record?.principal_address;
+record?.formation_date;
+record?.jurisdiction_id;    // registry identifier — store this
+```
+  </TabItem>
+  <TabItem label="Python">
+```python
+job = biz.verification.verify_and_wait(
+    "Acme Holdings, Inc.", "us-ct",
+    verification_level="deep",
+    timeout=120.0,
+)
+
+record = job.data
+record["registered_agent"]   # { name, address }
+record["officers"]           # [{ name, title, address }]
+record["principal_address"]
+record["formation_date"]
+record["jurisdiction_id"]    # registry identifier — store this
+```
+  </TabItem>
+</Tabs>
+
+Deep verification returns everything from the quick check plus `entity_type`, `formation_date`, `jurisdiction_id`, `registered_agent`, `officers`, `principal_address`, and `filing_history_summary`. Which fields carry data depends on what the jurisdiction's registry publishes — some registries expose officers, others only the registered agent. Add `force_refresh: true` (25 credits) when you need the most current result instead of a recent stored one.
+
+## Interpreting status and good standing
+
+`status` is the entity's lifecycle state; `good_standing` is a separate compliance signal. Read both — in some jurisdictions an entity is `active` but not in good standing (for example, delinquent on an annual report), and that combination is exactly what a KYB gate should catch.
+
+`good_standing: null` means "not stated": the registry doesn't record standing, or the check doesn't include it. Don't treat it as `false`, or you will turn away healthy companies in every jurisdiction that doesn't publish standing. Test for `false` explicitly.
+
+| `status` | `good_standing` | KYB decision |
+|---|---|---|
+| `active` | `true` | Pass — real and current |
+| `active` | `false` | Review — exists but has a compliance gap (e.g. delinquent filing) |
+| `active` | `null` | Pass on status — standing isn't stated (for example in France or Pennsylvania, or on a quick check in Kentucky or New York). If your policy requires proof of standing, ask for a certificate |
+| `unknown` | `null` | Registered, status not stated (always the case in Delaware and New Jersey) — confirm the status another way if your policy needs it |
+| `dissolved` / `revoked` / `withdrawn` / `merged` | `false` | Fail — no longer a live counterparty |
+| `inactive` / `suspended` | `false` | Fail or review — on record but not operating normally (e.g. in liquidation) |
+| `inactive` | `null` | Review the inactive record. Standing is unknown. |
+
+The exact status vocabulary varies by jurisdiction; the normalized `status` and `good_standing` fields are consistent across all of them, so one branch of logic works everywhere.
+
+## Run it in batch
+
+For portfolio screening or re-verification, drive the same two stages over a list. Deep verifications are asynchronous — use [webhooks](/webhooks/) to receive results instead of blocking, or [async jobs](/guides/async-jobs/) to submit and poll. A job that ends without a definite answer is refunded automatically, so a transient registry issue never costs you.
+
+## Store the `jurisdiction_id`
+
+Save the registry’s `jurisdiction_id` when available. To [read a stored record](/sdks/node/) at no additional cost, use the separate BizVerify `entity_id`:
+
+```ts
+const entity = await biz.entities.get(storedEntityId);
+console.log(entity.entity_name, entity.status, entity.last_verified_at);
 ```
 
-Check the returned `verification_level`. In a quick-only jurisdiction the API returns a quick check at the quick rate. A missing officer or address can mean the field is unavailable. Save the BizVerify `entity_id` for future [entity lookups](/sdks/node/). A registry’s `jurisdiction_id`, when supplied, is a different identifier.
+## Related
+
+- [Verification tiers](/concepts/tiers/) — quick vs deep, cost, and availability
+- [AI Agents](/guides/ai-agents/) — run the gate from an LLM agent or MCP client
+- [Webhooks](/webhooks/) and [Async Jobs](/guides/async-jobs/) — batch and non-blocking flows
+- [Error Codes](/errors/) — handling registry timeouts and no-match results

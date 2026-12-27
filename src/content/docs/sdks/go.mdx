@@ -3,7 +3,7 @@ title: Go SDK
 description: Install and use the BizVerify Go SDK with zero external dependencies.
 ---
 
-[Get a free API key](https://bizverify.co/#pricing) and keep it on your server. A quick check uses one credit. See [API pricing and credit costs](/guides/billing/) for other operations.
+[Get a free API key](https://bizverify.co/#signup) and keep it on your server. A quick check uses one credit. See [API pricing and credit costs](/guides/billing/) for other operations.
 
 ## Installation
 
@@ -63,7 +63,7 @@ job, err := client.Verification.VerifyAndWait(ctx, bv.VerifyParams{
 }, &bv.PollOptions{
     PollInterval: 2 * time.Second,
     Timeout:      120 * time.Second,
-    OnStatusChange: func(status *bv.JobStatusResponse) {
+    OnStatusChange: func(status bv.JobStatusResponse) {
         log.Printf("Status: %s\n", status.Status)
     },
 })
@@ -73,13 +73,14 @@ job, err := client.Verification.VerifyAndWait(ctx, bv.VerifyParams{
 
 ```go
 // Single page
+limit := 10
 resp, err := client.Search.Find(ctx, bv.SearchParams{
     EntityName:   "Acme",
     Jurisdiction: "us-fl",
-    Limit:        10,
+    Limit:        &limit,
 })
 for _, r := range resp.Results {
-    fmt.Printf("%s (confidence: %d%%)\n", r.EntityName, r.Confidence)
+    fmt.Printf("%s (confidence: %.2f)\n", r.EntityName, r.Confidence)
 }
 
 // Auto-paginate
@@ -95,7 +96,7 @@ if err := iter.Err(); err != nil {
 
 ## Fetch a cached entity
 
-Retrieve a previously verified business by its entity ID (returned from a `Verify` or `Search` call) — free, no credits charged.
+Retrieve a previously verified business by its entity ID (returned by `Verify` and by the job status) — free, no credits charged.
 
 ```go
 entity, err := client.Entities.Get(ctx, "550e8400-e29b-41d4-a716-446655440000")
@@ -111,6 +112,46 @@ if entity.LastVerifiedAt != nil {
     fmt.Println(*entity.LastVerifiedAt)
 }
 ```
+
+## Webhooks
+
+Read or rotate your account's webhook signing secret, and verify each delivery with `bv.VerifyWebhookSignature`. It needs the **raw request body**: decoding the JSON and encoding it again changes the bytes, and the signature will not match. See [Webhooks](/webhooks/#verifying-signatures).
+
+```go
+// Signing secret: created on first use.
+ws, err := client.Account.GetWebhookSecret(ctx)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(ws.Secret, ws.CreatedAt) // ws.PreviousSecretExpiresAt is a *string, nil when none
+
+// Replace it; the previous secret keeps signing for 24 hours.
+// Over the rotation limit this returns a *bv.RateLimitError (RetryAfter, in seconds).
+rotated, err := client.Account.RotateWebhookSecret(ctx)
+
+// Receiver:
+http.HandleFunc("/webhooks/bizverify", func(w http.ResponseWriter, r *http.Request) {
+    body, err := io.ReadAll(r.Body) // raw body bytes
+    if err != nil {
+        http.Error(w, "bad request", http.StatusBadRequest)
+        return
+    }
+    err = bv.VerifyWebhookSignature(
+        body,
+        r.Header.Get(bv.WebhookSignatureHeader),
+        r.Header.Get(bv.WebhookTimestampHeader),
+        os.Getenv("BIZVERIFY_WEBHOOK_SECRET"),
+        // bv.WithTolerance(5*time.Minute), // default: bv.DefaultWebhookTolerance
+    )
+    if err != nil { // bv.ErrWebhookMalformedHeader, bv.ErrWebhookTimestampExpired or bv.ErrWebhookNoMatchingSignature
+        http.Error(w, "invalid signature", http.StatusUnauthorized)
+        return
+    }
+    w.WriteHeader(http.StatusOK)
+})
+```
+
+`VerifyWebhookSignature(payload []byte, signature, timestamp, secret string, opts ...WebhookVerifyOption) error` returns `nil` for a valid delivery. `bv.WithClock(func() time.Time)` overrides the clock in tests.
 
 ## Configuration
 
@@ -128,7 +169,7 @@ client := bv.New(
 ```go
 import "errors"
 
-entity, err := client.Entities.Get(ctx, "ent_nonexistent")
+entity, err := client.Entities.Get(ctx, "00000000-0000-4000-8000-000000000000")
 if err != nil {
     var notFound *bv.NotFoundError
     var noCredits *bv.InsufficientCreditsError

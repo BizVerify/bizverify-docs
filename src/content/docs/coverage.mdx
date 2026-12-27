@@ -1,6 +1,6 @@
 ---
 title: Coverage
-description: Every supported jurisdiction and which verification tiers are available. Searchable and filterable. Sourced from /v1/config.
+description: Every supported jurisdiction, which verification tiers and fields are available, and how to tell whether a jurisdiction is available right now. Sourced from /v1/config.
 ---
 
 import CoverageTable from '../../components/CoverageTable.astro';
@@ -9,7 +9,242 @@ The table reads [the current API configuration](https://api.bizverify.co/v1/conf
 
 - **Quick check** is available in every active jurisdiction.
 - **Deep verification** availability varies. Where deep isn't listed, [requesting deep returns a quick result with a reason](/concepts/tiers/#what-happens-if-i-ask-for-deep-in-a-quick-only-jurisdiction).
+- **Always async** jurisdictions answer a verification whose result isn't already on record with `202` and a `job_id`. See [Async Jobs](/guides/async-jobs/#when-jobs-are-async).
+- **Search** is available in every active jurisdiction. A search without `jurisdiction` (auto-search) covers all of them and costs 2 credits per jurisdiction searched. Only jurisdictions that answered are charged. See [Search](/guides/async-jobs/#search) for how partial answers are reported.
 
 <CoverageTable />
 
-Looking for a jurisdiction that isn't listed? Email [support@bizverify.co](mailto:support@bizverify.co) — we ship new jurisdictions regularly.
+Looking for a jurisdiction that isn't listed? Email [support@bizverify.co](mailto:support@bizverify.co). We ship new jurisdictions regularly. For a plain-language description of what a check returns in one place, see [business verification by jurisdiction](https://bizverify.co/verify/) on our website.
+
+## Reading capabilities from the API
+
+Don't hard-code the jurisdiction list in your integration. Two public endpoints describe it, and neither needs authentication:
+
+- **`GET /v1/jurisdictions`** lists every registered jurisdiction, active or not. Each item has `code`, `name`, `active` and `capabilities`.
+- **`GET /v1/config`** lists only the jurisdictions you can use right now, under `jurisdictions.supported.us` and `jurisdictions.supported.international`, each with `name`, `code` and `capabilities`.
+
+| Field | `/v1/jurisdictions` | `/v1/config` | Meaning |
+|-------|---------------------|--------------|---------|
+| `active` | item field | (only usable jurisdictions are listed) | `true` when verification and search are offered right now. `false` for jurisdictions that are not offered, including ones that are [temporarily unavailable](#availability) |
+| Search | `capabilities.canSearch` | `capabilities.search` | Whether `POST /v1/search` accepts the jurisdiction |
+| Entity lookup | `capabilities.canGetEntity` | `capabilities.entityLookup` | Whether entity lookup is supported |
+| `capabilities.supportsQuick` | ✓ | ✓ | Quick verification is supported |
+| `capabilities.supportsDeep` | ✓ | ✓ | Deep verification is supported |
+| `capabilities.availableFields` | ✓ | ✓ | Entity fields the jurisdiction can return, in camelCase: `entityName`, `entityType`, `status`, `goodStanding`, `formationDate`, `jurisdictionId`, `registeredAgent`, `officers`, `principalAddress`, `filingHistory`, `placeOfFormation` |
+| `capabilities.alwaysAsync` | ✓ | ✓ | When `true`, a verification whose result is not already on record is always answered with `202` and a `job_id` |
+
+`availableFields` uses camelCase names, while the verification response itself uses snake_case (`availableFields` lists `registeredAgent`; the response carries `registered_agent`). In the SDKs, the always-async flag is `alwaysAsync` (Node.js), `always_async` (Python) and `AlwaysAsync` (Go).
+
+```bash
+curl https://api.bizverify.co/v1/jurisdictions
+```
+
+```json
+{
+  "jurisdictions": [
+    {
+      "code": "us-ca",
+      "name": "California",
+      "active": true,
+      "capabilities": {
+        "canSearch": true,
+        "canGetEntity": true,
+        "supportsQuick": true,
+        "supportsDeep": true,
+        "availableFields": ["entityName", "entityType", "status", "goodStanding", "formationDate", "jurisdictionId", "registeredAgent", "principalAddress"],
+        "alwaysAsync": true
+      }
+    }
+  ]
+}
+```
+
+The example is abbreviated: the response lists every jurisdiction, and the field list comes from the live response.
+
+### Jurisdiction codes
+
+REST requests take the code from the table, such as `us-dc` or `fi`. The MCP tools also accept names and common aliases, such as "Norway", "Norge" or "Czech Republic".
+
+:::caution[Quote the Norwegian code in YAML]
+Norway's code is `no`, and many YAML parsers read a bare `no` as the boolean `false`. Put it in quotes in configuration files:
+
+```yaml
+jurisdictions:
+  - "no"
+  - fi
+  - us-dc
+```
+:::
+
+## Reading `status` and `good_standing`
+
+Registries differ in what they state, so two values mean "not stated":
+
+- **`good_standing: null`** means that the registry doesn't state good standing, or that this check doesn't include it. It is not a negative result. Only `false` says that the business is not in good standing.
+- **`status: "unknown"`** means that the business is on record but its status isn't stated. Delaware (`us-de`) and New Jersey (`us-nj`) always return `unknown`: a check there confirms that the business is registered, and under which name. In search results from Massachusetts, Slovakia and Texas, only the best matches carry the recorded status, so `unknown` on another row says nothing about that business. Verify it by name to get its status.
+
+Active companies return `good_standing: null` in Pennsylvania and France on every check, and in Kentucky and New York on quick checks. The [KYB guide](/guides/kyb-pipeline/#interpreting-status-and-good-standing) shows how to handle each combination.
+
+## Availability
+
+A jurisdiction can be **temporarily unavailable** at runtime, for example while coverage is being restored. While it is:
+
+- `POST /v1/verify`, `POST /v1/search` with that jurisdiction, and the free checker return `400 JURISDICTION_NOT_SUPPORTED` with the message `Jurisdiction '<code>' is temporarily unavailable`. **No credits are charged.**
+- Auto-search (`POST /v1/search` without `jurisdiction`) skips it, and it is not charged.
+- `GET /v1/config` leaves it out of `supported`, so the table above doesn't show it.
+- `GET /v1/jurisdictions` still lists it, with `active: false`.
+- The MCP `list_jurisdictions` tool marks it as temporarily unavailable.
+
+Separately, when recent lookups in a jurisdiction have been failing, `POST /v1/verify` returns `503 DATA_SOURCE_UNAVAILABLE` with a `Retry-After` header and charges nothing. The jurisdiction stays listed as active. See [Data source unavailable](/errors/#data-source-unavailable).
+
+When it becomes available again, all of these return to normal without any change on your side. To stay correct across these changes, read `GET /v1/jurisdictions` (or `GET /v1/config`) at startup or on a schedule, rather than hard-coding a list, and treat `400 JURISDICTION_NOT_SUPPORTED` as "not available right now, try later" rather than as a permanent error. See [Error Codes](/errors/#invalid-jurisdiction).
+
+### Temporarily unavailable
+
+Coverage for these jurisdictions is being restored. They are not offered at the moment: requests return `400 JURISDICTION_NOT_SUPPORTED` (`Jurisdiction '<code>' is not supported`) before anything is charged, and `GET /v1/jurisdictions` lists them with `active: false`.
+
+| Jurisdiction | Code |
+|--------------|------|
+| Maine | `us-me` |
+| Nevada | `us-nv` |
+| South Carolina | `us-sc` |
+
+## Jurisdiction notes
+
+Details for recently added jurisdictions. All of them support search, quick and deep verification. In Norway, Czechia, Finland, Latvia and Slovakia you can type names without accents: "Skoda Auto" finds "Škoda Auto". As everywhere, a verification needs the [registered name](/errors/#name-matching): a name that differs by a letter is not taken for the same business. Use `POST /v1/search` to list similar names.
+
+### Norway (`no`)
+
+- **`jurisdiction_id`:** the organisation number (9 digits).
+- **Deep fields:** formation date where recorded, business address (`principal_address`) and current officers.
+- **Not available:** registered agent and filing history. Addresses of sole proprietors are not returned.
+- **Status:** a business in bankruptcy or being wound up reports `inactive` with `good_standing: false`.
+- **No match:** always [`422 ABSENCE_UNCONFIRMED`](/errors/#unconfirmed-absence), refunded. Businesses that have been removed from the register, and former names, can't be found by name.
+- **YAML:** [quote the code](#jurisdiction-codes).
+
+### Czechia (`cz`)
+
+- **`jurisdiction_id`:** the identification number, IČO (8 digits).
+- **Deep fields:** formation date where recorded, registered address (`principal_address`) and current officers.
+- **Not available:** registered agent and filing history. Addresses of sole proprietors are not returned.
+- **Status:** a company in liquidation reports `inactive`. A company with an open insolvency record reports `status: "active"` with `good_standing: false`.
+- **No match:** `422 ABSENCE_UNCONFIRMED`, refunded. Companies that ended some time ago may be missing from the available records.
+
+### Finland (`fi`)
+
+Covers the companies in the Finnish Trade Register, including ones that have ended. Updated daily.
+
+- **`jurisdiction_id`:** the business ID (Y-tunnus), for example `0112038-9`.
+- **Deep fields:** formation date where recorded and business address (`principal_address`).
+- **Not available:** officers, registered agent and filing history.
+- **Status:** companies that have ended report `dissolved`. A company in bankruptcy or liquidation reports `inactive`, and one in restructuring reports `status: "active"` with `good_standing: false`. An association or foundation that is not in the Trade Register reports `unknown` with `good_standing: null`.
+- **Names:** a company is also found by a former name.
+- **No match:** `404 ENTITY_NOT_FOUND`, charged, when the request shows that you mean a company. Private traders and most associations and foundations are not covered, so without a company form in the name ("Oy", "Oyj", "Ky") or a company `entity_type` the answer is `422 ABSENCE_UNCONFIRMED`, refunded.
+
+### Latvia (`lv`)
+
+Covers registered businesses and ones that have been removed from the register. Updated daily.
+
+- **`jurisdiction_id`:** the registration number, for example `40003032949`.
+- **Deep fields:** formation date where recorded, business address (`principal_address`) and current officers. `filing_history_summary` carries the removal or reorganisation of a business that has ended.
+- **Not available:** registered agent. Addresses of one-person and family businesses are not returned.
+- **Status:** a removed business reports `dissolved`, or `merged` if it ended by reorganisation. Liquidation or insolvency reports `inactive`, and suspended activity reports `suspended`. A company in legal protection proceedings reports `status: "active"` with `good_standing: false`.
+- **Names:** only the current name is matched. Request an association or foundation by its full registered name, for example `Biedrība "Example"`: a company of the same name comes first otherwise.
+
+### Slovakia (`sk`)
+
+Covers registered businesses and ones that have ended. Updated daily.
+
+- **`jurisdiction_id`:** the identification number, IČO (8 digits). A few records have none and carry an ID that starts with `RPO-`.
+- **Deep fields:** formation date where recorded, business address (`principal_address`) and current officers. `filing_history_summary` carries the date a business was removed from the register.
+- **Not available:** registered agent. Addresses of one-person businesses are not returned.
+- **Status:** a business that has ended reports `dissolved` or `merged`. Liquidation or bankruptcy reports `inactive`, and restructuring reports `status: "active"` with `good_standing: false`.
+- **Search:** only the best matches carry the recorded status. Other rows show `dissolved` when the business has ended and `unknown` otherwise.
+- **Names:** a renamed company is also found by its exact former name. `entity_name` is then its current name, so it can differ from the name you sent.
+- **Timing:** more verifications here than elsewhere are answered with `202` and a `job_id`. Handle [both answers](/guides/async-jobs/#when-jobs-are-async).
+
+### District of Columbia (`us-dc`)
+
+Covers domestic and foreign entities, including ones that have ended.
+
+- **`jurisdiction_id`:** the DC file number.
+- **Deep fields:** formation date, registered agent with address, business address (`principal_address`), and the latest periodic report. `formation_date` is `null` for a foreign entity when only its DC registration date is recorded.
+- **Officers:** not available.
+- **Status:** the register states good standing itself. "Active - Not in Good Standing" reports `status: "active"` with `good_standing: false`.
+- **Names:** only the current name is matched, with or without "The".
+
+### Pennsylvania (`us-pa`)
+
+Covers active registrations. Updated monthly, so a very new registration can be missing.
+
+- **`jurisdiction_id`:** the filing number (10 digits, with leading zeros).
+- **Deep fields:** formation date, registered office (`principal_address`) and officers.
+- **Not available:** registered agent and filing history.
+- **Status:** always `active` with `good_standing: null`. The state notes that some listed businesses may have stopped operating, so a listing is not a statement of good standing.
+- **No match:** always `422 ABSENCE_UNCONFIRMED`, refunded. A company that is dissolved, withdrawn or very new may be missing.
+
+### Colorado (`us-co`)
+
+Verified against Colorado's current official business record, updated daily.
+
+- **`jurisdiction_id`:** the Colorado entity ID.
+- **Deep fields:** entity name, type, status, good standing, formation date, registered agent with address, and principal address.
+- **Officers:** not available. Colorado does not publish officers.
+- **Status:** entities whose status is Delinquent or Noncompliant report `status: "suspended"` with `good_standing: false`, on quick and deep checks. Records whose status is Exists, or a status without a mapping, report `good_standing: null`.
+
+### Connecticut (`us-ct`)
+
+Verified against Connecticut's current official business record, updated daily.
+
+- **`jurisdiction_id`:** the Connecticut business ID.
+- **Deep fields:** entity name, type, status, good standing, registration date (`formation_date`), registered agent with address, principals (`officers`) with business addresses, principal office address, and recent filing history.
+- **Status:** an entity that is Active but has an overdue report, or a pending administrative dissolution, reports `status: "active"` with `good_standing: false`, on quick and deep checks.
+
+### Minnesota (`us-mn`)
+
+- **`jurisdiction_id`:** the Minnesota file number, for example `11-AA` or `1017422200027`. Verify results always use the file number. In search results only the top match carries the file number; the other rows carry the registry's record ID instead. Verify a row by name to get its file number.
+- **Deep fields:** registered agent and registered office address, officers and managers, principal executive office address, filing date, good standing, and filing history.
+- **Status:** inactive records report their status (`withdrawn`, `dissolved`, `merged`, `revoked` or `inactive`) instead of returning not found. A record whose latest filing revokes a dissolution reports `inactive`. "Active / Not In Good Standing" records report `status: "active"` with `good_standing: false`.
+- **Names:** the register also lists assumed names. See [Name matching](/errors/#name-matching).
+
+### Texas (`us-tx`)
+
+- **`jurisdiction_id`:** the Texas taxpayer number (11 digits).
+- **Deep fields:** formation date where recorded, registered agent, officers and principal address.
+- **Search:** only the best matches carry the recorded status. Other rows show `status: "unknown"`.
+- **No detailed record:** some businesses have no detailed record with the state. A quick check confirms that they exist, with `status: "unknown"`. A deep check returns [`422 RECORD_DETAILS_UNAVAILABLE`](/errors/#record-details-unavailable), refunded.
+
+### France (`fr`)
+
+- **`jurisdiction_id`:** the SIREN (9 digits).
+- **Deep fields:** officers (company directors, including corporate officers), head-office address (`principal_address`), creation date (`formation_date`), legal form (`entity_type`), and status.
+- **Status:** ceased companies report `status: "dissolved"` with `good_standing: false` and their closure date. Active companies report `good_standing: null`, on quick and deep checks, because the register does not record standing for active companies.
+- **Names:** accented names match their unaccented register entries, so "Société Générale" finds "SOCIETE GENERALE". You can add the legal form ("Doctolib SAS"). It must be the one on record.
+- **Aliases (MCP tools):** "France" and "French Republic" resolve to `fr`.
+
+### Ireland (`ie`)
+
+Verified against the current official record of the Companies Registration Office (CRO), updated daily.
+
+- **`jurisdiction_id`:** the CRO company number.
+- **Deep fields:** registered address (`principal_address`), registration date (`formation_date`), company type, status, and the latest annual return.
+- **Officers:** not available.
+- **Status:** companies listed for strike-off are still on the register and report `status: "active"` with `good_standing: false`, on quick and deep checks. Companies in liquidation, examinership, administration or receivership report `inactive`. Dissolved and struck-off companies report `dissolved`, and companies dissolved by merger report `merged`.
+- **Aliases (MCP tools):** "Ireland", "Republic of Ireland" and "Éire" resolve to `ie`. "Northern Ireland" resolves to `gb`.
+
+### California, Florida, Massachusetts and New York
+
+`us-ca`, `us-fl`, `us-ma` and `us-ny` have `capabilities.alwaysAsync: true`. A verification whose result isn't already on record returns `202` with a `job_id`; poll [`GET /v1/verify/status/:jobId`](/guides/async-jobs/#option-1-polling) or pass a [`webhook_url`](/webhooks/). Results already on record are returned immediately with `200`. Search in these jurisdictions is synchronous, like everywhere else.
+
+## Data sources and licences
+
+Some of the official open data behind these jurisdictions is published under licences that require attribution:
+
+| Jurisdiction | Source | Licence |
+|--------------|--------|---------|
+| Norway | Contains data under the Norwegian licence for Open Government data (NLOD) distributed by the Brønnøysund Register Centre | [NLOD 2.0](https://data.norge.no/nlod/en/2.0) |
+| Finland | Finnish Patent and Registration Office (PRH) and the Business Information System (YTJ) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Slovakia | Statistical Office of the Slovak Republic, Register of Legal Persons, Entrepreneurs and Public Authorities | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| District of Columbia | District of Columbia, Corporate Registration dataset | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+BizVerify adapts this data: names, addresses, entity types and statuses are converted to a common format, and some personal details are left out. The publishers do not endorse BizVerify.
