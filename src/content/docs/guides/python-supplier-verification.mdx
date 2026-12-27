@@ -1,0 +1,107 @@
+---
+title: Verify a US supplier in Python
+description: Check a supplier’s legal name against a US state business registry with Python. Resume a pending BizVerify job and distinguish a no-match from an inconclusive result.
+---
+
+A supplier gives you a trading name and a Florida mailing address. Before creating the vendor record, ask for the **registered legal name** and **state of registration**. A company with a Florida office may be registered in Delaware.
+
+This example checks one supplier with the [BizVerify Python SDK](/sdks/python/). It returns the name and registration status for review, even if the check finishes after the original request. A [quick check](/concepts/tiers/) costs one credit. Checking an existing job is free.
+
+## Prepare the intake record
+
+[Get an API key](https://bizverify.co/#signup) and set `BIZVERIFY_API_KEY` in your server environment. Keep it out of the script and your logs. Install the version used here in a Python 3.9+ virtual environment.
+
+```bash
+python -m pip install bizverify==0.4.0
+```
+
+Save three values with the intake record before calling the API.
+
+- `SUPPLIER_NAME` holds the full legal name, including any LLC or Inc. suffix.
+- `SUPPLIER_STATE` holds a [supported jurisdiction code](/coverage/), such as `us-fl` for Florida or `us-de` for Delaware.
+- `CHECK_ID` is a fresh UUID for this specific request. Generate it once with `python -c "import uuid; print(uuid.uuid4())"`. Reuse it only to retry the same request with the same inputs.
+
+## Submit once and resume by job ID
+
+Save this as `supplier.py`. The two commands separate a billable submission from a free status check. Each invocation performs one SDK operation, so a worker can resume a pending check after a restart.
+
+```python
+import argparse
+import os
+from uuid import UUID
+
+from bizverify import BizVerify, BizVerifyError, ErrorCode
+
+
+def review_failure(code):
+    if code == ErrorCode.ENTITY_NOT_FOUND:
+        return {"action": "confirm_name_and_state"}
+    return {"action": "review_error", "code": code}
+
+
+def check(client, job_id=None):
+    if job_id is None:
+        try:
+            result = client.verification.verify(
+                os.environ["SUPPLIER_NAME"],
+                os.environ["SUPPLIER_STATE"],
+                verification_level="quick",
+                idempotency_key=str(UUID(os.environ["CHECK_ID"])),
+            )
+        except BizVerifyError as exc:
+            return review_failure(exc.code)
+    else:
+        try:
+            result = client.verification.get_status(str(job_id))
+        except BizVerifyError as exc:
+            # A missing job says nothing about the supplier.
+            return {"action": "review_poll_error", "code": exc.code,
+                    "job_id": str(job_id)}
+        if result.status == "failed":
+            return review_failure(result.error_code)
+
+    if result.status in ("pending", "running"):
+        saved_id = str(job_id) if job_id else result.job_id
+        if saved_id:
+            return {"action": "poll", "job_id": saved_id}
+    if result.status == "completed" and isinstance(result.data, dict):
+        return {"action": "compare_record",
+                "registered_name": result.data.get("entity_name"),
+                "registration_status": result.data.get("status"),
+                "registration_number": result.data.get("jurisdiction_id")}
+    return {"action": "review_incomplete_response"}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("submit")
+    commands.add_parser("status").add_argument("job_id", type=UUID)
+    args = parser.parse_args()
+    with BizVerify(api_key=os.environ["BIZVERIFY_API_KEY"]) as client:
+        print(check(client, getattr(args, "job_id", None)))
+```
+
+Set the three intake values in the environment and run `python supplier.py submit` once. The script prints to your terminal for testing. In your application, store the returned fields on the supplier record with restricted access.
+
+If the output says `poll`, save the returned `job_id` immediately. Wait three seconds, then run the following command with your own job ID.
+
+```bash
+python supplier.py status 3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10
+```
+
+Repeat **only the status command** while the action is `poll`. For example, after 20 polls, stop the interactive wait, retain the ID and schedule a later status check. A local timeout leaves the job running. For unattended processing, see [async jobs](/guides/async-jobs/) and [webhooks](/webhooks/).
+
+## Decide what to do next
+
+| Action | Supplier intake decision |
+| --- | --- |
+| `compare_record` | Compare the registered name and any registration number with the supplier’s documents. Check the registration status separately. Escalate discrepancies or missing fields. |
+| `confirm_name_and_state` | The registry returned a confirmed no-match for those inputs. Ask the supplier to confirm the spelling, suffix and state. Use a new check ID if you change the inputs. |
+| `review_error` | Read the [error code](/errors/). For `TOO_MANY_MATCHES` request a more precise legal name. For `ABSENCE_UNCONFIRMED` ask for registration documents. Both results are inconclusive. |
+| `review_poll_error` | Check the saved ID and account access. Preserve the ID for a later status request. |
+| `review_incomplete_response` | Hold the intake for review. The response lacks a usable record or a way to resume. |
+
+A confirmed no-match is [billed](/guides/billing/#a-confirmed-no-match-is-billed) whether it arrives as an immediate `404 ENTITY_NOT_FOUND` or as a failed job with that error code. A failed job without a code stays in review.
+
+A completed check can return an inactive business. Even an active registration leaves ownership and payment instructions unverified. Keep those checks separate in your [vendor onboarding process](https://bizverify.co/use-cases/vendor-onboarding/). See the [KYB pipeline](/guides/kyb-pipeline/) for when to request a more detailed record.

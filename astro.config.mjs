@@ -43,6 +43,7 @@ export default defineConfig({
 						{ label: 'Webhooks', slug: 'webhooks' },
 						{ label: 'AI Agents', slug: 'guides/ai-agents' },
 						{ label: 'KYB Pipeline', slug: 'guides/kyb-pipeline' },
+						{ label: 'Verify a US Supplier in Python', slug: 'guides/python-supplier-verification' },
 						{ label: 'AML & Beneficial Ownership', slug: 'guides/aml-beneficial-ownership' },
 						{ label: 'Lead Enrichment', slug: 'guides/lead-enrichment' },
 						{ label: 'Error Codes', slug: 'errors' },
