@@ -1,54 +1,37 @@
 ---
-title: MCP Setup
-description: Connect BizVerify to Claude, Cursor, VS Code, and other AI tools via the Model Context Protocol.
+title: Set up the BizVerify MCP server
+description: Connect Claude Code, Claude Desktop, Cursor or VS Code to BizVerify over Streamable HTTP. Test coverage for free, then verify a supplier and check a pending job.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-The [Model Context Protocol (MCP)](https://modelcontextprotocol.io) lets AI tools call BizVerify directly. No SDK or code needed — paste a config snippet and start verifying businesses in natural language.
-
-## Test a connection
-
-Connect to `https://api.bizverify.co/mcp` using Streamable HTTP. Once connected, try this free prompt:
-
-> Use BizVerify to list the supported jurisdictions and show which offer deep verification. Do not run a business check.
-
-Look for jurisdiction codes and available tiers. Compare them with [coverage](/coverage/). For a paid operation, authorize your client through OAuth or [get an API key](https://bizverify.co/#pricing) if your client accepts custom headers. Keep keys out of prompts. Review [credit costs](/guides/billing/) before running a check.
+Use the remote MCP endpoint `https://api.bizverify.co/mcp` with **Streamable HTTP**. You can test the connection without an API key or credits.
 
 ## Connect your AI tool
 
 <Tabs syncKey="tool">
-  <TabItem label="Claude Desktop">
-  Add to your Claude Desktop config (`claude_desktop_config.json`):
-
-  ```json
-  {
-    "mcpServers": {
-      "bizverify": {
-        "type": "streamable-http",
-        "url": "https://api.bizverify.co/mcp"
-      }
-    }
-  }
-  ```
-  </TabItem>
-
   <TabItem label="Claude Code">
-  Run in your terminal:
+  In the project where you want to use BizVerify, run these commands once:
 
   ```bash
-  claude mcp add bizverify --transport streamable-http https://api.bizverify.co/mcp
+  claude mcp add --transport http bizverify https://api.bizverify.co/mcp
+  claude mcp get bizverify
   ```
+
+  Check that the URL matches the endpoint above. Start Claude Code in the same project and open `/mcp` to check the connection.
+  </TabItem>
+
+  <TabItem label="Claude Desktop">
+  In Claude’s connector settings, add a [custom remote connector](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp). Name it **BizVerify**, paste `https://api.bizverify.co/mcp` and save. Enable the connector in your chat. If your workspace restricts connectors, ask an administrator to add it.
   </TabItem>
 
   <TabItem label="Cursor">
-  Add to your Cursor MCP config:
+  Add this entry to your project’s `.cursor/mcp.json`. If `mcpServers` already exists, add only the `bizverify` entry inside it.
 
   ```json
   {
     "mcpServers": {
       "bizverify": {
-        "type": "streamable-http",
         "url": "https://api.bizverify.co/mcp"
       }
     }
@@ -63,7 +46,7 @@ Look for jurisdiction codes and available tiers. Compare them with [coverage](/c
   {
     "servers": {
       "bizverify": {
-        "type": "streamable-http",
+        "type": "http",
         "url": "https://api.bizverify.co/mcp"
       }
     }
@@ -72,11 +55,7 @@ Look for jurisdiction codes and available tiers. Compare them with [coverage](/c
   </TabItem>
 
   <TabItem label="ChatGPT">
-  ```
-  Settings → Connected Tools → Add MCP Server
-  URL: https://api.bizverify.co/mcp
-  Auth: OAuth (automatic)
-  ```
+  If your workspace permits [custom MCP servers](https://developers.openai.com/api/docs/guides/custom-mcp-server), add `https://api.bizverify.co/mcp` as the remote URL. Use OAuth for protected operations.
   </TabItem>
 
   <TabItem label="Windsurf">
@@ -94,14 +73,37 @@ Look for jurisdiction codes and available tiers. Compare them with [coverage](/c
   </TabItem>
 </Tabs>
 
-:::tip
-**Other tools** (Cline, Continue.dev, JetBrains IDEs) also support Streamable HTTP. Use `https://api.bizverify.co/mcp` as the server URL.
+## Test a connection
 
-For **stdio-only clients**, use the `mcp-remote` bridge:
+In a chat with BizVerify enabled, try this prompt:
+
+> Use only BizVerify’s `get_config` and `list_jurisdictions`. Is California (`us-ca`) active? How many credits does a quick check cost? Do not run a verification.
+
+Look for an availability status and a credit cost. A jurisdiction can appear in the list even when it is inactive. Compare the result with [coverage](/coverage/) and [credit costs](/guides/billing/).
+
+If no tools appear, check that the server URL ends in `/mcp`, select HTTP transport and refresh your client’s tool list. For clients that only accept local stdio commands, a bridge can connect to the remote endpoint:
+
 ```bash
 npx mcp-remote https://api.bizverify.co/mcp
 ```
-:::
+
+## Verify a supplier
+
+After signing in, try one quick check using the legal name and jurisdiction from your supplier record. The following example uses one credit.
+
+> Call `verify_business` once for Apple Inc. in California with level `quick`. If it returns a pending job, use `check_job_status` with the same job ID. Report the registered name, jurisdiction, status and good standing. Preserve unknown values. Skip searches and deep checks.
+
+If your client lets you enter tool arguments directly, pass this JSON to `verify_business` **instead of** running the prompt:
+
+```json
+{
+  "entity_name": "Apple Inc.",
+  "jurisdiction": "us-ca",
+  "level": "quick"
+}
+```
+
+For a pending result, pass the returned ID as `job_id` to `check_job_status`. Polling is free. Repeating the verification may spend another credit. If the name differs or standing is unknown, flag the record for review. A registration match alone cannot confirm ownership or bank details.
 
 ## Authentication
 
@@ -119,7 +121,7 @@ Discovery, `initialize`, `tools/list`, `get_config` and `list_jurisdictions` wor
 
 If a valid access token lacks the required scope, the server returns `403` with `insufficient_scope`. Ask the user to authorize that scope before retrying. Repeating the request with the same token will fail again.
 
-Alternatively, pass your API key directly via the `X-API-Key` header if your tool supports custom headers.
+Alternatively, store an [API key](https://bizverify.co/#pricing) in your client’s secret store and send it via the `X-API-Key` header if supported. Keep credentials out of prompts and shared configuration files.
 
 ## Available tools
 
@@ -128,7 +130,7 @@ Alternatively, pass your API key directly via the `X-API-Key` header if your too
 | `get_config` | No | Free | Get service config (jurisdictions, pricing) |
 | `list_jurisdictions` | No | Free | List all jurisdictions, marking which are active, inactive or temporarily unavailable |
 | `verify_business` | Yes | 1-25 credits | Verify a business entity |
-| `search_entities` | Yes | 2 credits/jurisdiction | Search for entities by name. Without a jurisdiction, searches all active ones |
+| `search_entities` | Yes | 2 credits/jurisdiction | Search for entities by name. Without a jurisdiction, searches all active jurisdictions that support search |
 | `check_job_status` | Yes | Free | Check async verification job status |
 | `get_entity` | Yes | Free | Get cached entity details |
 | `get_entity_history` | Yes | 5 credits | Get historical verification snapshots (`limit` 1–200, default 50) |
@@ -139,13 +141,9 @@ The server advertises `purchase_credits` only when checkout is enabled. Check `t
 
 ## Example prompts
 
-Try these with any connected AI tool:
-
-- *"Verify that Acme Corporation is an active business in Florida"*
-- *"Search for Tesla in Delaware and Texas"*
-- *"Check if my verification job 3f6c2b0e-5d1a-4c1e-9a53-0d7b6c1f2a10 has completed"*
-- *"How many credits do I have left?"*
-- *"What jurisdictions does BizVerify support?"*
+- *“Use `get_account` to check my remaining credit balance.”*
+- *“Use `search_entities` to find companies named Acme in Florida only. Show up to three matches and stop.”* This search costs two credits. Omitting the jurisdiction can multiply the cost.
+- *“Use `check_job_status` for my existing job ID and report whether it completed. Do not start another verification.”*
 
 ## Learn more
 
